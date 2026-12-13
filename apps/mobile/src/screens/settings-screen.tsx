@@ -43,7 +43,7 @@ function SettingsGroup({ title, rows }: { title: string; rows: SettingsRow[] }) 
   </View></View>;
 }
 
-export default function SettingsScreen({ visible, habits, today, backupTools, initialPage = null, saveError = false, saving = false, onRetrySave, onClose, onShow, onDismiss, onOpenPro, onOpenWallpapers, onRestore, onMove }: {
+export default function SettingsScreen({ visible, habits, today, backupTools, initialPage = null, saveError = false, saving = false, onRetrySave, onClose, onShow, onDismiss, onOpenPro, onOpenWallpapers, onRestore, onMove, onMoveTo }: {
   visible: boolean;
   habits: Habit[];
   today: Date;
@@ -59,6 +59,7 @@ export default function SettingsScreen({ visible, habits, today, backupTools, in
   onOpenWallpapers: () => void;
   onRestore: (id: string) => void;
   onMove: (id: string, direction: -1 | 1) => void;
+  onMoveTo: (id: string, targetId: string) => void;
 }) {
   const { t } = useTranslation();
   const access = useProAccess(), upgrade = useProUpgrade();
@@ -67,9 +68,11 @@ export default function SettingsScreen({ visible, habits, today, backupTools, in
   const { colors, mode, choice } = useTheme();
   const [page, setPage] = useState<SettingsPage | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [reorderDragging, setReorderDragging] = useState(false);
+  const dismissalBlocked = backupBusy || reorderDragging;
   const lastPage = useRef<SettingsPage>('theme');
   const displayedPage = page ?? lastPage.current;
-  const closePage = () => { if (!backupBusy) setPage(null); };
+  const closePage = () => { if (!dismissalBlocked) setPage(null); };
   function openPage(next: SettingsPage) {
     lastPage.current = next;
     setPage(next);
@@ -115,13 +118,14 @@ export default function SettingsScreen({ visible, habits, today, backupTools, in
   ];
 
   return <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" backdropColor={colors.background}
-    allowSwipeDismissal={!backupBusy} onShow={onShow} onRequestClose={backupBusy ? () => {} : Platform.OS === 'android' && page ? closePage : onClose} onDismiss={() => {
+    allowSwipeDismissal={!dismissalBlocked} onShow={onShow} onRequestClose={dismissalBlocked ? () => {} : Platform.OS === 'android' && page ? closePage : onClose} onDismiss={() => {
+      setReorderDragging(false);
       closePage();
       onDismiss();
     }}>
     <View style={shared.screen} onAccessibilityEscape={page ? closePage : onClose}>
       <View style={shared.screen} accessibilityElementsHidden={page !== null} importantForAccessibility={page ? 'no-hide-descendants' : 'auto'}>
-        <SheetHeader title={t("Settings")} onClose={onClose} />
+        <SheetHeader disabled={dismissalBlocked} title={t("Settings")} onClose={onClose} />
         <ScrollView style={shared.scroll} indicatorStyle={mode === 'dark' ? 'white' : 'black'} contentContainerStyle={[shared.scrollContent, scrollPadding]}>
           <View style={shared.content}>
             {saveStatus}
@@ -144,13 +148,13 @@ export default function SettingsScreen({ visible, habits, today, backupTools, in
           </View>
         </ScrollView>
       </View>
-      <RightDrawer inline dismissDisabled={backupBusy} visible={page !== null} onRequestClose={closePage}>
-        <SheetHeader disabled={backupBusy} title={SETTINGS_PAGE_TITLES[displayedPage]} onClose={closePage} onBack={closePage} />
-        <ScrollView keyboardShouldPersistTaps="handled" key={displayedPage} style={shared.scroll} indicatorStyle={mode === 'dark' ? 'white' : 'black'} contentContainerStyle={[shared.scrollContent, scrollPadding]}>
+      <RightDrawer inline dismissDisabled={dismissalBlocked} visible={page !== null} onRequestClose={closePage}>
+        <SheetHeader disabled={dismissalBlocked} title={SETTINGS_PAGE_TITLES[displayedPage]} onClose={closePage} onBack={closePage} />
+        <ScrollView scrollEnabled={!reorderDragging} keyboardShouldPersistTaps="handled" key={displayedPage} style={shared.scroll} indicatorStyle={mode === 'dark' ? 'white' : 'black'} contentContainerStyle={[shared.scrollContent, scrollPadding]}>
           <View style={shared.content}>
             {saveStatus}
             <SettingsPageContent page={displayedPage} habits={habits} today={today} access={access} backupTools={backupTools}
-              onBackupBusyChange={setBackupBusy} onMove={onMove} onRestore={(id) => {
+              onBackupBusyChange={setBackupBusy} onReorderDraggingChange={setReorderDragging} onMove={onMove} onMoveTo={onMoveTo} onRestore={(id) => {
                 if (!canAddHabits({ habits, retainedCollections: [] }, 1, access)) { upgrade.explain('active-habits'); return; }
                 onRestore(id);
               }} />

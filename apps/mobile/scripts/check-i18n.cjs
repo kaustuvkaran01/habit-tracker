@@ -121,7 +121,7 @@ async function check() {
     }
   }
   for (const file of ['habit-icons', 'habit-emoji']) for (const item of Object.values(load(`src/data/${file}.ts`)).find(Array.isArray)) covered(item.label);
-  for (const { footer } of Object.values(load('src/data/collection-design.ts').WALLPAPER_SCENES)) covered(footer);
+  for (const { footer } of Object.values(load('src/data/collection-design.ts').WALLPAPER_LANDSCAPES)) covered(footer);
   for (const item of Object.values(load('src/components/achievement-reveals.ts').ACHIEVEMENT_REVEALS)) { covered(item.title); covered(item.action); }
   for (const item of load('src/data/privacy-info.ts').PRIVACY_SECTIONS) { covered(item.title); covered(item.description); }
   const iconSource = fs.readFileSync(path.join(root, 'src/screens/habit-icon-screen.tsx'), 'utf8');

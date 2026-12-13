@@ -15,10 +15,11 @@ function source(name) {
 }
 
 const { addDays, dateFromKey, dateKey } = source('habit-calendar');
-const { WALLPAPER_MILESTONES, collectionProgress, reconcileRewards, rewardsFor, selectWallpaper, startNextRewardCycle } = source('habit-rewards');
+const { MAX_REWARD_CYCLE, WALLPAPER_MILESTONES, hasQuoteWallpaper, collectionProgress, reconcileRewards, rewardsFor, selectWallpaper, startNextRewardCycle } = source('habit-rewards');
 const { HABIT_STORAGE_KEY, createHabitPersistence, decodeHabits, encodeHabits } = source('habit-storage');
+const { achievementId, pendingAchievements } = source('achievement-events');
 const { archiveHabit, restoreHabit, archiveDaysLeft, reconcileArchive } = source('habit-archive');
-const { badgeDesignForCycle, WALLPAPER_ASPECT_RATIO, WALLPAPER_EXPORT_SIZE, WALLPAPER_SCENES } = source('collection-design');
+const { badgeDesignForCycle, WALLPAPER_ASPECT_RATIO, WALLPAPER_EXPORT_SIZE, WALLPAPER_LANDSCAPES } = source('collection-design');
 const start = dateFromKey('2026-01-01');
 const habit = (count, extra = {}) => ({ id: 'practice', name: 'Daily practice', description: '', color: '#2DCCBC', icon: 'pulse', notes: {}, checkIns: Array.from({ length: count }, (_, i) => dateKey(addDays(start, i))), ...extra });
 const progress = (item, today) => collectionProgress(reconcileRewards(item, today), today);
@@ -27,10 +28,10 @@ const snapshot = (...habits) => ({ habits, retainedCollections: [] });
 async function check() {
   assert.deepEqual(WALLPAPER_EXPORT_SIZE, { width: 1179, height: 2556 });
   assert.equal(WALLPAPER_ASPECT_RATIO, 1179 / 2556);
-  assert.ok(WALLPAPER_MILESTONES.every((days) => WALLPAPER_SCENES[days]), 'Every reward has full-size landscape artwork');
-  assert.deepEqual([1, 2, 3, 4, 5].map((cycle) => badgeDesignForCycle(cycle).animal), ['bear', 'boar', 'bison', 'badger', 'wolf']);
-  assert.equal(badgeDesignForCycle(6).animal, 'bear');
-  assert.equal(badgeDesignForCycle(6).rank, 2, 'New sets have a higher rank');
+  assert.ok(WALLPAPER_MILESTONES.every((days) => WALLPAPER_LANDSCAPES[days]), 'Every reward has full-size landscape artwork');
+  const patchSet = Array.from({ length: MAX_REWARD_CYCLE }, (_, index) => badgeDesignForCycle(index + 1));
+  assert.deepEqual(patchSet.map(patch => patch.animal), ['wolf', 'eagle', 'ram', 'owl', 'panther', 'lion']);
+  assert.deepEqual(patchSet.map(patch => patch.days), [90, 180, 270, 360, 450, 540]);
   for (const milestone of WALLPAPER_MILESTONES) {
     const last = addDays(start, milestone - 1);
     const below = reconcileRewards(habit(milestone - 1), addDays(last, -1));
@@ -67,19 +68,32 @@ async function check() {
 
   const lastDay = addDays(start, 89);
   const champion = reconcileRewards(habit(90, { notes: { '2026-01-01': 'Keep this private' } }), lastDay);
-  assert.equal(champion.rewards.wallpapers.length, 7);
+  assert.equal(champion.rewards.wallpapers.length, WALLPAPER_MILESTONES.length);
   assert.equal(champion.rewards.badges.length, 1);
   assert.equal(champion.rewards.badges[0].earnedOn, dateKey(lastDay));
   assert.equal(champion.rewards.badges[0].habitName, champion.name);
   assert.equal(reconcileRewards(champion, lastDay).rewards.badges.length, 1, 'No duplicate badge');
   const undo = reconcileRewards({ ...champion, checkIns: [] }, lastDay);
   assert.equal(undo.rewards.badges.length, 1, 'A permanent badge survives historical corrections');
-  assert.equal(undo.rewards.wallpapers.length, 7);
+  assert.equal(undo.rewards.wallpapers.length, WALLPAPER_MILESTONES.length);
   const selected = selectWallpaper(champion, 90);
   assert.equal(selected.rewards.selectedWallpaper, 90);
-  const quote = selectWallpaper(champion, 7, 'quote');
-  assert.equal(decodeHabits(encodeHabits(snapshot(quote))).habits[0].rewards.selectedWallpaperEdition, 'quote');
-  assert.equal(selectWallpaper(champion, 90, 'quote'), champion, 'Only milestones with quote artwork can select that edition');
+  for (const days of [7, 60, 90]) {
+    assert.equal(hasQuoteWallpaper(days), true);
+    const quote = selectWallpaper(champion, days, 'quote');
+    const restored = decodeHabits(encodeHabits(snapshot(quote))).habits[0].rewards;
+    assert.equal(restored.selectedWallpaper, days);
+    assert.equal(restored.selectedWallpaperEdition, 'quote');
+  }
+  assert.equal(selectWallpaper(champion, 75, 'quote'), champion, 'Only milestones with quote artwork can select that edition');
+  assert.equal(selectWallpaper(champion, 75).rewards.selectedWallpaper, 75);
+  const before75 = { ...champion, rewards: { ...champion.rewards, wallpapers: champion.rewards.wallpapers.filter(award => award.days !== 75) } };
+  const oldArchive = { id: 'archive', name: 'Old', color: champion.color, icon: champion.icon, rewards: before75.rewards };
+  const backfilled = decodeHabits(encodeHabits({ ...snapshot(before75), retainedCollections: [oldArchive] }));
+  assert.deepEqual(decodeHabits(encodeHabits(backfilled)), backfilled, 'Backfill persists once');
+  assert.equal(backfilled.habits[0].rewards.wallpapers.filter(award => award.days === 75).length, 1, 'Previously earned 90 days grants the new milestone');
+  assert.equal(backfilled.retainedCollections[0].rewards.wallpapers.filter(award => award.days === 75).length, 1, 'Saved rewards survive without check-in history');
+  assert.equal(pendingAchievements(backfilled).length, 0, 'Backfill does not invent a new live celebration');
   const locked = habit(0);
   assert.equal(selectWallpaper(locked, 7), locked, 'A locked wallpaper cannot be equipped');
   assert.equal(startNextRewardCycle(locked, lastDay), locked, 'A new cycle needs a completed 90-day run');
@@ -100,8 +114,50 @@ async function check() {
   const twice = reconcileRewards({ ...restarted, checkIns: [...restarted.checkIns, ...Array.from({ length: 90 }, (_, i) => dateKey(addDays(tomorrow, i)))] }, secondEnd);
   assert.equal(twice.rewards.badges.length, 2);
   assert.equal(new Set(twice.rewards.badges.map((badge) => badge.id)).size, 2);
-  assert.equal(twice.rewards.wallpapers.length, 14, 'Each cycle keeps its own earning records');
-  assert.equal(collectionProgress(twice, secondEnd).collected.size, 7, 'The permanent gallery counts unique wallpapers');
+  assert.equal(twice.rewards.wallpapers.length, WALLPAPER_MILESTONES.length * 2, 'Each cycle keeps its own earning records');
+  assert.equal(collectionProgress(twice, secondEnd).collected.size, WALLPAPER_MILESTONES.length, 'The permanent gallery counts unique wallpapers');
+
+  let final = twice;
+  for (let cycle = 3; cycle <= MAX_REWARD_CYCLE; cycle++) {
+    const previousEnd = addDays(start, (cycle - 1) * 90 - 1);
+    const last = addDays(previousEnd, 90);
+    const opened = startNextRewardCycle(final, previousEnd);
+    assert.equal(opened.rewards.cycle, cycle);
+    assert.deepEqual(collectionProgress(opened, previousEnd).upcomingCycles,
+      Array.from({ length: MAX_REWARD_CYCLE + 1 - cycle }, (_, index) => index + cycle));
+    final = reconcileRewards({ ...opened, checkIns: habit(cycle * 90).checkIns }, last);
+  }
+  const finalDay = addDays(start, 539);
+  const finished = collectionProgress(final, finalDay);
+  assert.equal(finished.collectionComplete, true);
+  assert.equal(finished.canStartNextCycle, false);
+  assert.deepEqual(finished.upcomingCycles, []);
+  assert.equal(finished.badges.length, MAX_REWARD_CYCLE);
+  assert.equal(startNextRewardCycle(final, finalDay), final, 'Completing the sixth patch never starts a seventh cycle');
+
+  const followingDay = addDays(finalDay, 1);
+  const continued = reconcileRewards({ ...final, checkIns: habit(541).checkIns }, followingDay);
+  assert.equal(continued.checkIns.length, 541);
+  assert.deepEqual(continued.rewards, final.rewards, 'Habits keep tracking once the collection is complete');
+
+  const legacyEvent = {
+    id: achievementId(final.id, 'badge', 7, 90), kind: 'badge', cycle: 7, days: 90,
+    earnedOn: dateKey(followingDay), queuedAt: dateKey(followingDay) + 'T12:00:00.000Z',
+  };
+  const legacyFinal = { ...final, rewards: {
+    ...final.rewards, cycle: 7, cycleStartsOn: dateKey(followingDay),
+    badges: [...final.rewards.badges, { ...final.rewards.badges.at(-1), id: final.id + ':cycle:7', cycle: 7, earnedOn: legacyEvent.earnedOn }],
+    delivery: { version: 1, pending: [legacyEvent], handled: [] },
+  } };
+  const saved = decodeHabits(encodeHabits(snapshot(legacyFinal)));
+  assert.deepEqual(saved, snapshot(legacyFinal), 'Saved legacy rewards are retained');
+  assert.equal(pendingAchievements(saved).length, 0, 'Legacy cycle-seven achievements do not pop up');
+  const capped = collectionProgress(saved.habits[0], followingDay);
+  assert.equal(capped.cycle, MAX_REWARD_CYCLE);
+  assert.equal(capped.badges.length, MAX_REWARD_CYCLE);
+  assert.equal(capped.collectionComplete, true);
+  assert.equal(reconcileRewards(legacyFinal, addDays(followingDay, 90)), legacyFinal, 'Older app versions cannot leave a cycle open beyond the cap');
+  assert.equal(startNextRewardCycle(legacyFinal, followingDay), legacyFinal);
 
   const renamed = reconcileRewards({ ...twice, name: 'A new habit name', archived: true }, secondEnd);
   assert.equal(renamed.rewards.badges[0].habitName, 'Daily practice', 'An earned badge keeps its original achievement snapshot');
@@ -133,7 +189,7 @@ async function check() {
   const [collection] = expired.retainedCollections;
   assert.deepEqual(collection, { id: archived.id, name: archived.name, color: archived.color, icon: archived.icon, rewards: archived.rewards });
   assert.deepEqual(decodeHabits(encodeHabits(expired)), expired);
-  assert.equal(collectionProgress(collection, day30).collected.size, 7);
+  assert.equal(collectionProgress(collection, day30).collected.size, WALLPAPER_MILESTONES.length);
   assert.equal(selectWallpaper(collection, 90).rewards.selectedWallpaper, 90);
   assert.equal(reconcileArchive(expired, day30, { status: 'verified', tier: 'free' }), expired, 'A purge runs only once');
   assert.deepEqual(reconcileArchive(snapshot(archiveHabit(emojiHabit, deletionDay)), day30, { status: 'verified', tier: 'free' }), snapshot());

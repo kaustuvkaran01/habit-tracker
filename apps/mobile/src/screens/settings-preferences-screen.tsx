@@ -85,18 +85,11 @@ export default function SettingsPreferencesScreen({ page }: { page: 'general' | 
       {setting('dragToReorder','Drag To Reorder')}
     </Group>
     <Group title={t("SHOW STREAK COUNT")} pro>
-      {setting('cardStreak','Card view')}{setting('listStreak','Compact view')}{setting('monthStreak','Month view')}
+      {setting('cardStreak','Card view')}
     </Group>
     <Group title={t("DASHBOARD CUSTOMIZATION")} pro>
       {setting('showStreakGoal','Show Streak Goal')}{setting('showMonthLabels','Show Month Labels')}
       {setting('showDayLabels','Show Day Labels')}{setting('showCategories','Show Categories')}
-    </Group>
-    <Group title={t("COMPACT LIST")} pro>
-      <View style={styles.daysPanel}><Text style={styles.label}>{t("Days Shown")}</Text><View accessibilityRole="radiogroup" accessibilityLabel={t("Compact list days")} style={styles.days}>
-        {[1,2,3,4,5,6,7].map((days) => <Pressable key={days} accessibilityRole="radio" accessibilityLabel={String(days)} accessibilityState={{ checked: p.compactDays === days }}
-          onPress={() => change({ compactDays: days })} style={[styles.day, p.compactDays === days && styles.selectedDay]}><Text style={[styles.detail, p.compactDays === days && styles.selectedText]}>{days}</Text></Pressable>)}
-      </View></View>
-      <Toggle label={t("Habit Names")} value={p.compactNames} onChange={(compactNames) => change({ compactNames })} />
     </Group>
     <Text style={styles.note}>{t('Standard views are free. Extra display controls require Pro.')}</Text>
     {upgrade.sheet}
@@ -108,6 +101,4 @@ const useStyles = createThemedStyles((c) => StyleSheet.create({
   copy: { flex: 1, gap: space.xxs }, label: { color: c.text, fontSize: 16 }, detail: { color: c.muted, fontSize: 14, lineHeight: 20 },
   note: { color: c.muted, fontSize: 13, lineHeight: 20 }, languageGroup: { backgroundColor: c.panel, borderRadius: radius.card, borderWidth: 1, borderColor: c.border, overflow: 'hidden' },
   check: { width: 28, height: 28, borderRadius: 14, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' },
-  daysPanel: { padding: layout.inset, gap: space.md }, days: { flexDirection: 'row', gap: space.xxs, flexWrap: 'wrap', justifyContent: 'center' }, day: { minHeight: control.touch, alignItems: 'center', justifyContent: 'center', borderRadius: radius.small, borderWidth: 1, borderColor: c.border, flexGrow: 0, flexBasis: 'auto', minWidth: control.touch, paddingVertical: space.xs, paddingHorizontal: space.xs },
-  selectedDay: { backgroundColor: c.accent, borderColor: c.accent }, selectedText: { color: c.onAccent },
 }));

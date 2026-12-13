@@ -4,13 +4,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createHabitPersistence } from '../data/habit-storage';
 import { initializeEntries } from '../data/habit-entries';
 import { recordingContext } from '../data/habit-recording';
-import { type EntryValue } from '../data/habit-types';
+import { type EntryValue, type Habit } from '../data/habit-types';
 import { reconcileRewards, type WallpaperEdition, type WallpaperMilestone } from '../data/habit-rewards';
 import { reconcileArchive, type HabitSnapshot } from '../data/habit-archive';
 import { applyHabitAction, type HabitAction } from '../data/habit-actions';
 import { type HabitDraft } from '../data/habit-draft';
 import { actionAccessIssue, reconcileFreeHabits, type Entitlement } from '../data/pro-access';
 import { restoreBackup, type HabitBackup, type RestoreMode } from '../data/habit-backup';
+
+type OnCheckIn = (before: Habit, after: Habit) => void;
 
 const persistence = createHabitPersistence(AsyncStorage);
 export default function useHabitStore(today: Date, entitlement: Entitlement) {
@@ -66,18 +68,25 @@ export default function useHabitStore(today: Date, entitlement: Entitlement) {
     if (next !== latestSnapshot.current) { latestSnapshot.current = next; setSnapshot(next); void save(next); }
   }, [hydrated, today, entitlement, save]);
 
-  const dispatch = useCallback(async (action: HabitAction): Promise<boolean> => {
+  const dispatch = useCallback(async (action: HabitAction, onCheckIn?: OnCheckIn): Promise<boolean> => {
     if (!loaded.current || maintenance.current) return false;
     if (actionAccessIssue(latestSnapshot.current, action, latestAccess.current)) return false;
+    const before = latestSnapshot.current;
     const context = recordingContext();
     let next: HabitSnapshot;
-    try { next = reconcileFreeHabits(reconcileArchive(applyHabitAction(latestSnapshot.current, action, latestToday.current, context), latestToday.current, latestAccess.current), latestAccess.current); }
+    try { next = reconcileFreeHabits(reconcileArchive(applyHabitAction(before, action, latestToday.current, context), latestToday.current, latestAccess.current), latestAccess.current); }
     catch { return false; }
-    if (next === latestSnapshot.current) return action.type === 'acknowledge-achievements' ? save(next) : true;
+    if (next === before) return action.type === 'acknowledge-achievements' ? save(next) : true;
     latestSnapshot.current = next;
     setSnapshot(next);
     // Persist this exact result, so retries save state rather than reapplying an increment.
-    return save(next);
+    const write = save(next);
+    if (onCheckIn && (action.type === 'toggle-check-in' || action.type === 'increment')) {
+      const previous = before.habits.find(habit => habit.id === action.id);
+      const updated = next.habits.find(habit => habit.id === action.id);
+      if (previous && updated && previous !== updated) onCheckIn(previous, updated);
+    }
+    return write;
   }, [today, save]);
   const claimAchievement = useCallback(async (id: string): Promise<AchievementClaim> => {
     if (!loaded.current || !pendingAchievements(latestSnapshot.current).some(item => item.event.id === id)) return 'missing';
@@ -87,9 +96,9 @@ export default function useHabitStore(today: Date, entitlement: Entitlement) {
   const actions = useMemo(() => ({
     createHabit: (draft: HabitDraft) => dispatch({ type: 'create', id: `habit-${Date.now()}-${++newHabitCounter.current}`, draft }),
     updateHabit: (id: string, draft: HabitDraft) => dispatch({ type: 'update', id, draft }),
-    toggleCheckIn: (id: string, day: string) => dispatch({ type: 'toggle-check-in', id, day }),
+    toggleCheckIn: (id: string, day: string, onCheckIn?: OnCheckIn) => dispatch({ type: 'toggle-check-in', id, day }, onCheckIn),
     recordDay: (id: string, day: string, value: EntryValue, note?: string) => dispatch({ type: 'record-day', id, day, value, note }),
-    increment: (id: string, day: string) => dispatch({ type: 'increment', id, day }),
+    increment: (id: string, day: string, onCheckIn?: OnCheckIn) => dispatch({ type: 'increment', id, day }, onCheckIn),
     saveNote: (id: string, day: string, note: string) => dispatch({ type: 'save-note', id, day, note }),
     archiveHabit: (id: string) => dispatch({ type: 'archive', id }),
     restoreHabit: (id: string) => dispatch({ type: 'restore', id }),

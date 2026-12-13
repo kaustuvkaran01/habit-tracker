@@ -1,6 +1,6 @@
 import { type Habit } from './habit-types';
 import { addDays, dateFromKey, dateKey, calendarDaySpan, streakCompletions, streakDays } from './habit-calendar';
-import { dayProgress } from './habit-entries';
+import { dayProgress, trackingStart } from './habit-entries';
 import { isDateKey } from './habit-rewards';
 
 export type AnalyticsRange = 7 | 30 | 90 | 365;
@@ -11,11 +11,8 @@ export function amountSeriesKey(day: Pick<AnalyticsDay, 'configuration'>) {
 }
 
 // Read-only derivation. A chart cannot change entries, awards or configuration.
-export function habitAnalytics(habit: Habit, today: Date, range: AnalyticsRange) {
-  const end = dateKey(today);
-  const observed = [...habit.checkIns, ...Object.keys(habit.entries ?? {}), ...Object.keys(habit.notes)].filter(day => isDateKey(day) && day <= end).sort();
-  const historyStart = habit.createdOn ?? observed[0];
-  const requestedStart = dateKey(addDays(today, 1 - range));
+export function analyticsDays(habit: Habit, end: string, requestedStart: string) {
+  const historyStart = trackingStart(habit) ?? [...habit.checkIns, ...Object.keys(habit.entries ?? {}), ...Object.keys(habit.notes)].filter(day => isDateKey(day) && day <= end).sort()[0];
   const start = historyStart && historyStart > requestedStart ? historyStart : requestedStart;
   const last = habit.archived && habit.archivedOn && habit.archivedOn < end ? habit.archivedOn : end;
   const days: AnalyticsDay[] = [];
@@ -27,6 +24,17 @@ export function habitAnalytics(habit: Habit, today: Date, range: AnalyticsRange)
   }
   // Today is never a finished missed day, even if an explicit result exists.
   const closed = days.filter(day => day.day < end && day.status !== 'unscheduled' && day.status !== 'future');
+  return { historyStart, start, last, days, closed };
+}
+
+export function recoveryPairs(closed: AnalyticsDay[]) {
+  return closed.slice(1).flatMap((day, index) => !closed[index].complete ? [{ from: closed[index], next: day }] : []);
+}
+
+export function habitAnalytics(habit: Habit, today: Date, range: AnalyticsRange) {
+  const end = dateKey(today);
+  const requestedStart = dateKey(addDays(today, 1 - range));
+  const { historyStart, start, last, days, closed } = analyticsDays(habit, end, requestedStart);
   const completed = closed.filter(day => day.complete).length;
   const partial = closed.filter(day => day.status === 'partial').length;
   const failed = closed.filter(day => day.status === 'failed').length;
@@ -39,8 +47,8 @@ export function habitAnalytics(habit: Habit, today: Date, range: AnalyticsRange)
   const bestStreak = Math.max(0, ...streakCompletions(habit, dateFromKey(last))
     .filter(run => run.end >= start)
     .map(run => calendarDaySpan(run.start < start ? start : run.start, run.end)));
-  const recoveryPairs = closed.slice(1).flatMap((day, index) => !closed[index].complete ? [{ from: closed[index], next: day }] : []);
-  const recovered = recoveryPairs.filter(pair => pair.next.complete).length;
+  const pairs = recoveryPairs(closed);
+  const recovered = pairs.filter(pair => pair.next.complete).length;
   const amountSeries = new Map<string, { key: string; kind: 'count' | 'measure'; habitType: 'build' | 'quit'; unit: string; total: number; reported: number; unknown: number }>();
   for (const day of days) {
     if (day.status === 'unscheduled' || day.status === 'future' || day.configuration.tracking.kind === 'yes-no') continue;
@@ -59,7 +67,7 @@ export function habitAnalytics(habit: Habit, today: Date, range: AnalyticsRange)
     completed, partial, failed, unlogged, scheduled: closed.length, rate: closed.length ? completed / closed.length : null,
     today: days.find(day => day.day === end) ?? null,
     currentStreak: habit.archived ? 0 : streakDays(habit, today), bestStreak, weekdays,
-    recovery: { recovered, opportunities: recoveryPairs.length, pairs: recoveryPairs },
+    recovery: { recovered, opportunities: pairs.length, pairs },
     amountSeries: [...amountSeries.values()], bestWeekday, evidence,
   };
 }

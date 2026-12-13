@@ -42,8 +42,8 @@ export async function pickBackupFile() {
   const asset = result.assets[0];
   if (!asset) throw Error('No backup file selected.');
   const file = new File(asset.uri), ownedCopy = inCache(file.uri);
-  if (ownedCopy) await AsyncStorage.setItem(IMPORTS_KEY, JSON.stringify([file.uri]));
   try {
+    if (ownedCopy) await AsyncStorage.setItem(IMPORTS_KEY, JSON.stringify([file.uri]));
     const size = file.size;
     if ((asset.size ?? 0) > BACKUP_MAX_BYTES || (size ?? asset.size ?? BACKUP_MAX_BYTES + 1) > BACKUP_MAX_BYTES) throw Error('Backup exceeds the supported file size.');
     return { backup: decodeBackup(await file.text()), name: asset.name };

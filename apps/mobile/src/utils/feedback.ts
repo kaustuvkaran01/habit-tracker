@@ -11,14 +11,25 @@ let ready = false;
 let frozen = false;
 let preferenceRevision = 0;
 let loading: Promise<void> | undefined;
+let retryPreferenceRead = false;
 let saving: Promise<unknown> = Promise.resolve();
 let lastTime = -Infinity;
 let lastPriority = 0;
 const listeners = new Set<() => void>();
 
 export function feedback(kind: FeedbackKind = 'press'): void {
-  if (!ready || !enabled || Platform.OS === 'web' || (AppState.currentState && AppState.currentState !== 'active')) return;
+  if (frozen || Platform.OS === 'web' || (AppState.currentState && AppState.currentState !== 'active')) return;
   const now = Date.now();
+  if (!ready) {
+    if (retryPreferenceRead && !loading) {
+      const revision = preferenceRevision;
+      void initializeHaptics().then(() => {
+        if (ready && revision === preferenceRevision && Date.now() - now <= 150) feedback(kind);
+      });
+    }
+    return;
+  }
+  if (!enabled) return;
   if (now >= lastTime && now - lastTime < 80 && priority[kind] <= lastPriority) return;
   lastTime = now;
   lastPriority = priority[kind];
@@ -58,10 +69,15 @@ export function initializeHaptics(): Promise<void> {
   if (!loading) {
     const revision = preferenceRevision;
     loading = AsyncStorage.getItem(PREFERENCE_KEY).then((value) => {
-      if (preferenceRevision === revision) enabled = value === null || value === 'on';
-    }).catch(() => { if (preferenceRevision === revision) enabled = false; }).then(() => {
+      if (preferenceRevision !== revision) return;
+      enabled = value === null || value === 'on';
       ready = true;
+      retryPreferenceRead = false;
       listeners.forEach((listener) => listener());
+    }, () => {
+      if (preferenceRevision === revision) retryPreferenceRead = true;
+    }).finally(() => {
+      if (!ready) loading = undefined;
     });
   }
   return loading;
@@ -73,6 +89,7 @@ export async function setHapticsEnabled(value: boolean): Promise<void> {
   const revision = ++preferenceRevision;
   enabled = value;
   ready = true;
+  retryPreferenceRead = false;
   listeners.forEach((listener) => listener());
   if (value) feedback('selection');
   const write = saving.catch(() => undefined).then(() => AsyncStorage.setItem(PREFERENCE_KEY, value ? 'on' : 'off'));
@@ -87,6 +104,6 @@ export async function prepareHapticsForErase() {
   await Promise.allSettled([loading, saving]);
 }
 export function resetHapticsAfterErase() {
-  preferenceRevision++; frozen = false; enabled = true; ready = false; loading = undefined;
+  preferenceRevision++; frozen = false; enabled = true; ready = false; loading = undefined; retryPreferenceRead = false;
   saving = Promise.resolve(); lastTime = -Infinity; lastPriority = 0;
 }

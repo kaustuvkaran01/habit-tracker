@@ -1,4 +1,4 @@
-import { completionDates, configurationOn, dayProgress } from './habit-entries';
+import { completionDates, configurationOn, dayProgress, trackingStart } from './habit-entries';
 import { type Habit } from './habit-types';
 
 export const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -9,12 +9,23 @@ export function dateFromKey(key: string) {
 }
 
 export function isScheduled(habit: Habit, date: Date) {
-  return (!habit.createdOn || dateKey(date) >= habit.createdOn)
-    && configurationOn(habit, dateKey(date)).repeatDays.includes((date.getDay() + 6) % 7);
+  const key = dateKey(date);
+  const start = trackingStart(habit);
+  return (!start || key >= start) && configurationOn(habit, key).repeatDays.includes((date.getDay() + 6) % 7);
 }
 
 export function canCheckIn(habit: Habit, key: string, today: Date) {
-  return key <= dateKey(today) && isScheduled(habit, dateFromKey(key));
+  const date = dateFromKey(key);
+  return key === dateKey(date) && key <= dateKey(today) && isScheduled(habit, date);
+}
+
+export function canEditEntry(habit: Habit, key: string, today: Date) {
+  const date = dateFromKey(key);
+  if (key !== dateKey(date) || key > dateKey(today)) return false;
+  const { repeatDays, tracking } = configurationOn(habit, key);
+  if (!repeatDays.includes((date.getDay() + 6) % 7)) return false;
+  const start = trackingStart(habit);
+  return !start || key >= start || tracking.kind === 'count';
 }
 
 export function repeatLabel(days = [0, 1, 2, 3, 4, 5, 6]) {

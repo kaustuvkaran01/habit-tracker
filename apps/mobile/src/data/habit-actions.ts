@@ -1,7 +1,7 @@
 import { acknowledgeAchievements, enqueueAchievements } from './achievement-events';
 import { type Habit, type EntryValue, type RecordingContext } from './habit-types';
-import { completionDates, configurationOn, initializeEntries, latestRecord } from './habit-entries';
-import { canCheckIn } from './habit-calendar';
+import { completionDates, configurationOn, initializeEntries, latestRecord, trackingStart } from './habit-entries';
+import { canCheckIn, canEditEntry } from './habit-calendar';
 import { habitFromDraft, updateHabitFromDraft, type HabitDraft } from './habit-draft';
 import { archiveHabit, restoreHabit, type HabitSnapshot } from './habit-archive';
 import { moveActiveHabit, moveHabitTo } from './habit-order';
@@ -21,6 +21,12 @@ export type HabitAction =
   | { type: 'move'; id: string; direction: -1 | 1 }
   | { type: 'move-to'; id: string; targetId: string }
   | { type: 'select-wallpaper'; id: string; days: WallpaperMilestone; edition: WallpaperEdition };
+
+function sameValue(first: EntryValue, second: EntryValue) {
+  if (first.kind === 'amount') return second.kind === 'amount' && first.amount === second.amount;
+  if (first.kind === 'yes-no') return second.kind === 'yes-no' && first.complete === second.complete;
+  return first.kind === second.kind;
+}
 
 // Pure transitions shared by application entry points. Persistence and UI effects
 // stay outside the reducer; replaying React updaters must not generate IDs/haptics.
@@ -50,7 +56,9 @@ function transition(snapshot: HabitSnapshot, action: HabitAction, today: Date, c
     case 'increment':
     case 'record-day':
       return update(action.id, original => {
-        if (!canCheckIn(original, action.day, today)) return original;
+        const start = trackingStart(original);
+        const backfill = action.type === 'record-day' && action.value.kind === 'amount' && !!start && action.day < start;
+        if (backfill ? !canEditEntry(original, action.day, today) : !canCheckIn(original, action.day, today)) return original;
         if (!context) throw new Error('Recording context required.');
         const habit = initializeEntries(original);
         const records = habit.entries![action.day] ?? [];
@@ -70,13 +78,16 @@ function transition(snapshot: HabitSnapshot, action: HabitAction, today: Date, c
           || (configuration.tracking.kind === 'count' && !Number.isSafeInteger(value.amount)))) throw new Error('Enter a valid amount.');
         if (value.kind === 'yes-no' && configuration.tracking.kind !== 'yes-no') throw new Error('Enter a total for this day.');
         if (value.kind === 'legacy-complete' && !records.some(record => record.value.kind === 'legacy-complete')) throw new Error('An amount is required.');
-        const entry = { ...context, value, configuration, source: 'user' as const };
-        const notes = { ...habit.notes };
-        if (action.type === 'record-day' && action.note !== undefined) {
+        let notes = habit.notes;
+        if (action.type === 'record-day' && action.note !== undefined && action.note !== (notes[action.day] ?? '')) {
+          notes = { ...notes };
           if (action.note) notes[action.day] = action.note;
           else delete notes[action.day];
         }
-        const next = { ...habit, notes, entries: { ...habit.entries, [action.day]: [...records, entry] } };
+        if (sameValue(current?.value ?? { kind: 'clear' }, value)) return notes === habit.notes ? original : { ...original, notes };
+        const entry = { ...context, value, configuration, source: 'user' as const };
+        const next = { ...habit, notes, entries: { ...habit.entries, [action.day]: [...records, entry] },
+          ...(backfill ? { trackingStartedOn: action.day } : {}) };
         return reconcileRewards({ ...next, checkIns: completionDates(next) }, today);
       });
     case 'save-note':

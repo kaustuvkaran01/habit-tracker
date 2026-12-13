@@ -11,7 +11,7 @@ The implementation is one React Native + TypeScript app under `apps/mobile`, usi
 | Application composition | `App.tsx`, `components/local-reset.tsx` | Recover interrupted erasure before mounting data owners; compose access, preferences, locale, theme and privacy providers |
 | Domain and dated history | `data/habit-types.ts`, `habit-entries.ts`, `habit-calendar.ts`, `habit-draft.ts` | Pure TypeScript; no UI, native or service imports; recorded configuration takes priority over later edits |
 | Mutations | `data/habit-actions.ts`, `hooks/use-habit-store.ts` | Named actions, access checks, generated operation context, immutable transitions and awaited save results; no general screen-owned state setter |
-| Persistence | `data/habit-storage.ts` | Strict v1/v2 validation, retained legacy recovery source, serialized writes and retry; not a transactional sync database |
+| Persistence | `data/habit-storage.ts` | Strict v1/v2 validation, verified legacy migration, serialized writes and retry; not a transactional sync database |
 | Access and retention | `data/pro-access.ts`, `habit-archive.ts`, `components/pro-access.tsx` | Explicit verified/unknown states; Free logging allowance and capability guards; unknown access never triggers archive expiry |
 | Home view data | `data/home-state.ts` | Immutable filtering, stable completion ordering, empty states and common presentation eligibility |
 | Screen coordination | `screens/home-screen.tsx`, `settings-screen.tsx` | Selection, drafts, sibling modal/drawer lifecycle and retained content; domain changes go through the store |
@@ -36,7 +36,7 @@ Date keys are local calendar dates; recording instants and timezone/offset conte
 
 ## Persistence, restore and erase
 
-The habit record is `@habit-tracker/state/v2`. Migration retains `@habit-tracker/state/v1` as a recovery source. Preferences, theme, haptics and welcome completion have separate `@habit-tracker/` keys. Their separation is intentional: portable habit restore preserves device choices and cannot grant paid access.
+The habit record is `@habit-tracker/state/v2`. Migration keeps `@habit-tracker/state/v1` until the validated v2 replacement is read back, then removes it. An invalid v2 store still opens recovery. Preferences, theme, haptics and welcome completion have separate `@habit-tracker/` keys. Their separation is intentional: portable habit restore preserves device choices and cannot grant paid access.
 
 File restore validates again at commit and publishes restored UI only after the single snapshot write succeeds. It refuses to preempt an unfinished ordinary save, preserving that edit's save/error ownership; the preview remains retryable. Add-missing keeps existing IDs completely; replacement is explicitly confirmed. Imported times start paused and historical delivery events are consumed without replay. See [L09](L09-BACKUP-RESTORE.md).
 
@@ -48,7 +48,7 @@ AsyncStorage serialization is not a cross-process transaction or upload outbox. 
 
 `RightDrawer` and `BottomDrawer` retain content until native dismissal completes. UI-thread gestures and animation code are preserved. Home's shared presentation predicate blocks reminder navigation and achievement acquisition while an editor, sibling sheet, upgrade, nested detail modal or retained exiting detail is present. Settings owns its pending sibling handoff and backup busy lock.
 
-A single stable achievement controller wraps Home and places only its native presentation inside the active surface. The controller survives Home/detail changes. Delivery uses an at-most-once policy after a persisted claim; the process can terminate before visible playback, while the earned item remains in the gallery. See [L04](L04-ACHIEVEMENTS.md).
+A single stable achievement controller wraps Home and places an overlay inside the active screen. The controller survives Home/detail changes. Each activity/cycle/milestone has an independent delivery identity. Acknowledgement starts after overlay layout, with motion starting after its save succeeds. Closing one reveal preserves the other queued events. See [L04](L04-ACHIEVEMENTS.md).
 
 All native modal modules use `PrivateModal`, placing a privacy surface inside each native screen. `AppPrivacyProvider` observes lifecycle/focus; covering preserves mounted drafts and hides private descendants from accessibility/touches. It also blocks acquisition of new celebration events. This JavaScript cover is best effort; signed-build/native-window snapshot proof remains L14. See [L10](L10-PRIVACY-ACCESSIBILITY.md).
 
@@ -59,6 +59,8 @@ Home memoizes its read-only view selection, normalizes the search once, and buil
 These are verified work reductions, not measured native performance claims. All three Home views still mount their dense grids; large-history performance, virtualization and any additional caching require representative device measurements. Do not cache mutable domain inputs or rewrite gesture/native boundaries speculatively.
 
 ## Checks and release gates
+
+L11 adds an isolated Expo UI widget renderer behind an optional-native-module loader, keeping Expo Go and Android startup independent of the iOS extension. Its publisher receives committed snapshots and emits bounded read models to the App Group; it never writes habit history. Native local-erasure cleanup runs before the erase marker is removed. Deep links only navigate and respect startup/privacy/presentation readiness. See [the widget record](L11-WIDGETS.md) for the unfinished durable logging/native acceptance gates.
 
 Run `npm run check` in `apps/mobile`. TypeScript enforces strict types, unused locals/parameters and switch fallthrough. The runner discovers all regression scripts, verifies relative import casing/domain isolation and transforms sources with the installed Expo preset for both platforms. Handler tests mock native APIs and storage failures; source transforms do not build an app.
 

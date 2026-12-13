@@ -5,6 +5,11 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
+    "scheme": "habittracker",
+    "ios": {
+      "bundleIdentifier": "com.kaustuvkaran.habittracker",
+      "supportsTablet": true
+    },
     "platforms": [
       "ios",
       "android"
@@ -20,6 +25,39 @@
         "expo-notifications",
         {
           "enableBackgroundRemoteNotifications": false
+        }
+      ],
+      [
+        "expo-widgets",
+        {
+          "bundleIdentifier": "com.kaustuvkaran.habittracker.widgets",
+          "groupIdentifier": "group.com.kaustuvkaran.habittracker",
+          "enablePushNotifications": false,
+          "enableAndroid": false,
+          "widgets": [
+            {
+              "name": "HabitTrackerSmall",
+              "displayName": "Habit Tracker",
+              "description": "One habit, one small step every day.",
+              "ios": {
+                "supportedFamilies": ["systemSmall"],
+                "initialLayout": "./src/widgets/habit-widget.tsx",
+                "configuration": {
+                  "title": "Habit Tracker",
+                  "parameters": {
+                    "habitId": {
+                      "title": "Habit",
+                      "type": "enum",
+                      "dynamic": true,
+                      "values": [{ "name": "Choose a habit", "value": "chooseHabit" }],
+                      "default": "chooseHabit"
+                    },
+                    "showName": { "title": "Show Habit Name", "type": "boolean", "default": true }
+                  }
+                }
+              }
+            }
+          ]
         }
       ]
     ]

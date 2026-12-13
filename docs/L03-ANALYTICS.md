@@ -14,6 +14,18 @@ Tap or drag horizontally to inspect a date. Previous/next controls and a screen-
 
 The 8 November sizing pass reduces Analytics habit selectors to approximately 75% of their previous dimensions: 30-point icons, 13-point names, 44-point minimum targets and a 196-point width cap. Five-habit selection and long-name accessibility are locally checked. Shared spacing/control roles now follow the [UI design system](DESIGN-SYSTEM.md); device layout acceptance remains open.
 
+## Pro Weekly Review
+
+A card above the graph shows the last two completed calendar weeks using the app’s week-start preference. The habit picker and range continue to control the graph independently. Expanding the review shows a date range and up to three insights.
+
+| Insight | Calculation |
+|---|---|
+| Week comparison | Sum completed and scheduled days for active habits with scheduled days in both weeks. When at least two habits qualify, surface the largest absolute change in completion rate if any habit changed. |
+| Bounce back | For the past four completed weeks, count how often the next scheduled day after an incomplete day was completed. Credit the result to the week of the next scheduled day. A pending or unscheduled day is never counted as a recovery opportunity. |
+| Schedule suggestion | Scan eight completed weeks for the lowest completion rate on a currently scheduled weekday. Require at least five occurrences, a completion rate of 50% or less, and some completed activity under the current tracking rules. Show the sample and one optional scheduling prompt. |
+
+The review runs on-device from existing history under the Analytics Pro entitlement. It uses the configuration that applied on each recorded date. Physical-device acceptance includes expanding the card at large text sizes, changing the week start and confirming that the graph still animates after the card expands.
+
 ## Formal data and metric contract
 
 | Information | Source / interpretation |

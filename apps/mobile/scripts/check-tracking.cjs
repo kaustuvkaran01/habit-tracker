@@ -1,8 +1,9 @@
 const assert = require('node:assert/strict');
 const { load, harness, tick } = require('./check-actions.cjs');
 const { applyHabitAction } = load('src/data/habit-actions.ts');
-const { dayProgress, initializeEntries, configurationOn, currentConfiguration } = load('src/data/habit-entries.ts');
-const { dateFromKey, dateKey, addDays, streakDays, isScheduled } = load('src/data/habit-calendar.ts');
+const { dayProgress, initializeEntries, configurationOn, currentConfiguration, trackingStart } = load('src/data/habit-entries.ts');
+const { dateFromKey, dateKey, addDays, streakDays, isScheduled, canCheckIn, canEditEntry } = load('src/data/habit-calendar.ts');
+const { habitAnalytics } = load('src/data/habit-analytics.ts');
 const { emptyDraft, draftFromHabit } = load('src/data/habit-draft.ts');
 const { decodeHabits, encodeHabits, createHabitPersistence, HABIT_STORAGE_KEY, LEGACY_HABIT_STORAGE_KEY } = load('src/data/habit-storage.ts');
 const now = dateFromKey('2026-11-07'); let seq = 0;
@@ -50,6 +51,34 @@ async function check() {
   for (const amount of [-1, NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1]) assert.throws(() => act(state, { type: 'record-day', day: '2026-11-07', value: { kind: 'amount', amount } }));
   state = act(state, { type: 'record-day', day: '2026-11-07', value: { kind: 'clear' } });
   assert.equal(progress(state).status, 'unlogged'); assert.equal(progress(state).amount, undefined);
+  const recentlyAdded = { habits: [{ ...make().habits[0], createdOn: '2026-11-07' }], retainedCollections: [] };
+  let backfilled = act(recentlyAdded, { type: 'increment', day: '2026-11-07' });
+  backfilled = act(backfilled, { type: 'record-day', day: '2026-11-07', value: { kind: 'amount', amount: 3 } });
+  const yesterday = '2026-11-06';
+  assert.equal(canCheckIn(backfilled.habits[0], yesterday, now), false, 'Automatic check-ins still respect the tracking start');
+  assert.equal(canEditEntry(backfilled.habits[0], yesterday, now), true, 'Opening the count editor supports dates before the start');
+  assert.equal(act(backfilled, { type: 'record-day', day: yesterday, value: { kind: 'clear' } }), backfilled, 'An empty save does not move the tracked start');
+  const earlierOperation = context();
+  backfilled = act(backfilled, { type: 'record-day', day: yesterday, value: { kind: 'amount', amount: 2 } }, now, earlierOperation);
+  assert.equal(progress(backfilled, yesterday).status, 'partial');
+  assert.equal(trackingStart(backfilled.habits[0]), yesterday);
+  assert.equal(backfilled.habits[0].createdOn, '2026-11-07', 'Backfilling preserves when the habit was added');
+  assert.equal(act(backfilled, { type: 'record-day', day: yesterday, value: { kind: 'amount', amount: 2 } }, now, earlierOperation), backfilled);
+  backfilled = act(backfilled, { type: 'record-day', day: yesterday, value: { kind: 'amount', amount: 3 } });
+  assert.deepEqual(backfilled.habits[0].checkIns, [yesterday, '2026-11-07'], 'Saving yesterday keeps the current-day count');
+  assert.equal(streakDays(backfilled.habits[0], now), 2);
+  backfilled = act(backfilled, { type: 'record-day', day: '2026-11-04', value: { kind: 'amount', amount: 3 } });
+  const tracked = backfilled.habits[0];
+  assert.equal(streakDays(tracked, now), 2, 'An unlogged scheduled day between backfills still breaks the streak');
+  const analysis = habitAnalytics(tracked, now, 7);
+  assert.equal(analysis.historyStart, '2026-11-04');
+  assert.deepEqual(analysis.closed.map(day => day.status), ['complete', 'unlogged', 'complete']);
+  assert.equal(canEditEntry(tracked, '2026-11-08', now), false);
+  assert.equal(canEditEntry(tracked, '2026-10-32', now), false);
+  const mondayHabit = { ...recentlyAdded.habits[0], repeatDays: [0] };
+  assert.equal(canEditEntry(mondayHabit, yesterday, now), false, 'Unscheduled days remain unavailable for backfill');
+  assert.equal(canEditEntry({ ...recentlyAdded.habits[0], tracking: { kind: 'yes-no' } }, yesterday, now), false, 'The count backfill path does not change Yes/No date boundaries');
+
   let measure = make('measure', { target: '2.5' });
   measure = act(measure, { type: 'record-day', day: '2026-11-01', value: { kind: 'amount', amount: 2.5 } });
   assert.equal(progress(measure, '2026-11-01').status, 'complete');
@@ -105,16 +134,31 @@ async function check() {
   correctedLegacy = act(correctedLegacy, { type: 'record-day', day: '2026-11-01', value: { kind: 'legacy-complete' } });
   assert.equal(progress(correctedLegacy, '2026-11-01').amount, undefined, 'Undo can restore an original unknown amount');
   assert.equal(progress(correctedLegacy, '2026-11-01').status, 'complete');
-  const disk = new Map([[LEGACY_HABIT_STORAGE_KEY, legacy]]); let fail = true;
-  const driver = { getItem: async key => disk.get(key) ?? null, setItem: async (key, value) => { if (fail) throw Error('Full'); disk.set(key, value); } };
+  const disk = new Map([[LEGACY_HABIT_STORAGE_KEY, legacy]]);
+  let fail = true, failReadback = false, failCleanup = true;
+  const driver = {
+    getItem: async key => key === HABIT_STORAGE_KEY && failReadback && disk.has(key) ? null : disk.get(key) ?? null,
+    setItem: async (key, value) => { if (fail) throw Error('Full'); disk.set(key, value); },
+    removeItem: async key => { if (failCleanup) throw Error('Cannot remove'); disk.delete(key); },
+  };
   const persistence = createHabitPersistence(driver);
   await assert.rejects(persistence.load()); assert.equal(disk.get(LEGACY_HABIT_STORAGE_KEY), legacy); assert.equal(disk.has(HABIT_STORAGE_KEY), false);
-  fail = false;
+  fail = false; failReadback = true;
+  await assert.rejects(persistence.load()); assert.equal(disk.get(LEGACY_HABIT_STORAGE_KEY), legacy, 'A failed verification keeps the migration source');
+  failReadback = false;
+  const saved = disk.get(HABIT_STORAGE_KEY);
+  assert.deepEqual(await persistence.load(), migrated, 'Cleanup failure does not make valid habits unavailable');
+  disk.set(HABIT_STORAGE_KEY, '{corrupt'); failCleanup = false; await assert.rejects(persistence.load());
+  assert.equal(disk.get(LEGACY_HABIT_STORAGE_KEY), legacy, 'Corrupt v2 leaves the legacy copy intact and does not rewind');
+  disk.set(HABIT_STORAGE_KEY, saved);
   const [a, b] = await Promise.all([persistence.load(), persistence.load()]);
   assert.deepEqual(a, b); assert.equal(JSON.parse(disk.get(HABIT_STORAGE_KEY)).version, 2);
-  assert.equal(disk.get(LEGACY_HABIT_STORAGE_KEY), legacy);
-  disk.set(HABIT_STORAGE_KEY, '{corrupt'); await assert.rejects(persistence.load());
-  assert.equal(disk.get(LEGACY_HABIT_STORAGE_KEY), legacy, 'Corrupt v2 does not silently rewind to v1');
+  assert.equal(disk.has(LEGACY_HABIT_STORAGE_KEY), false, 'Verified migration retires the old copy');
+  const unchanged = act(a, { type: 'record-day', day: '2026-11-01', value: { kind: 'legacy-complete' }, note: 'Keep this note' });
+  assert.equal(unchanged, a, 'Saving an unchanged day does not append an entry');
+  const noteEdit = act(a, { type: 'record-day', day: '2026-11-01', value: { kind: 'legacy-complete' }, note: 'New note' });
+  assert.equal(noteEdit.habits[0].entries, a.habits[0].entries, 'A note edit does not add a tracking record');
+  assert.equal(noteEdit.habits[0].notes['2026-11-01'], 'New note');
 
   // Date rules use calendar arithmetic, including leap days and DST.
   assert.equal(dateKey(addDays(dateFromKey('2024-02-28'), 1)), '2024-02-29');

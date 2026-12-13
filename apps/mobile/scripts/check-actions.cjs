@@ -113,9 +113,9 @@ async function check() {
   const unearned = { habits: [created], retainedCollections: [] };
   assert.equal(act(unearned, { type: 'select-wallpaper', id: created.id, days: 7, edition: 'landscape' }), unearned);
 
-  let raw = null, writes = 0, fail = false, releaseLoad;
+  let raw = null, writes = 0, fail = false, releaseLoad, holdWrites;
   const driver = { getItem: key => key === '@habit-tracker/state/v1' ? Promise.resolve(null) : new Promise(resolve => { releaseLoad = () => resolve(raw); }), setItem: async (key, value) => {
-    assert.equal(key, HABIT_STORAGE_KEY); writes++; if (fail) throw Error('Storage full'); raw = value;
+    assert.equal(key, HABIT_STORAGE_KEY); writes++; if (holdWrites) await holdWrites; if (fail) throw Error('Storage full'); raw = value;
   } };
   function mount(storage) {
     const h = harness();
@@ -136,6 +136,17 @@ async function check() {
   render(); render(); await tick();
   assert.equal(writes, savedWrites, 'Rendering/navigation without an action does not save entries');
   const existingId = store.habits[0].id;
+  const feedback = [];
+  const capture = (before, after) => feedback.push([before.checkIns.includes(day), after.checkIns.includes(day)]);
+  let releaseWrite;
+  holdWrites = new Promise(resolve => { releaseWrite = resolve; });
+  const pending = [store.actions.toggleCheckIn(existingId, day, capture), store.actions.toggleCheckIn(existingId, day, capture)];
+  assert.deepEqual(feedback, [[true, false], [false, true]], 'Each tap reports its change while writes are still pending');
+  await store.actions.toggleCheckIn('missing', day, capture);
+  assert.equal(feedback.length, 2, 'A check-in that changes nothing produces no action feedback');
+  releaseWrite();
+  await Promise.all(pending);
+  holdWrites = undefined;
   fail = true;
   store.actions.saveNote(existingId, day, 'Pending note');
   store.actions.toggleCheckIn(existingId, day);

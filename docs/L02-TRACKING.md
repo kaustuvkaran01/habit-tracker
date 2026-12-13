@@ -19,11 +19,13 @@ Configuration edits must receive an effective date. Corrections append records w
 
 Legacy configuration history cannot be reconstructed. Migration captures the current configuration as a baseline; it does not invent earlier schedules, amounts, timezones or occurrence times. New edits after migration preserve earlier records. Existing notes and earned collections are retained.
 
+On the detail calendar, tapping a past numeric date opens its total editor. A scheduled Count date before the habit's tracked start can be backfilled by explicitly saving a whole-number total. The save extends the tracked history to that date and keeps the original creation date. Later schedule and streak calculations use the extended tracking start. Future dates and rest days remain unavailable.
+
 ## Storage and save feedback
 
 The active schema/key is version 2 at `@habit-tracker/state/v2`. When it is absent, the repository validates the old version 1 record, migrates completed dates into `legacy-complete` records with unknown amounts/times, validates the resulting snapshot and writes v2 before returning the migration. Reads, migration writes and ordinary writes share the serialized queue.
 
-The v1 source at `@habit-tracker/state/v1` remains untouched for recovery. A failed migration can be retried. A present but unreadable v2 record produces a load error rather than silently reverting to older v1 history. Future erase-all and migration-cleanup work in L09 must cover both keys; retaining the recovery copy is not secure erasure of its old contents.
+The v1 source stays intact through a failed migration. After the app reads back a valid v2 snapshot, it retires the v1 key. A present but unreadable v2 record still produces a load error so the app cannot roll back to older habits silently. Erase-all covers both keys, including a cleanup interrupted by termination.
 
 Daily records are authoritative once present; `checkIns` remains a compatibility projection for the current renderers, rewards and sharing. Validation checks numeric values, rule snapshots, correction IDs, dates and recording metadata.
 
@@ -38,7 +40,7 @@ The midnight timer is rescheduled on app activation even when the local date is 
 ## Local evidence
 
 - `npm run typecheck -- --noUnusedLocals`
-- `npm run check:tracking`: target/limit boundaries, decimals, explicit zero, failures, partial/unlogged states, effective-date history, correction IDs and replay, preserved awards, unknown legacy amounts, migration retry and retained source, corrupt v2 protection, leap days, DST date arithmetic and timezone timer rescheduling.
+- `npm run check:tracking`: target/limit boundaries, decimals, explicit zero, failures, partial/unlogged states, effective-date history, correction IDs and replay, preserved awards, unknown legacy amounts, migration retry and verified retirement, corrupt v2 protection, leap days, DST date arithmetic and timezone timer rescheduling.
 - `npm run check:entry-ui`: decimal drafts, combined value/note submission, double-save guards, failed-save retention, retry without duplicate entries or habits.
 - `npm run check:actions`, `check:rewards`, `check:feedback` and `check:i18n`: existing domain/store, retention, persistence, haptic and translation regressions. The 12-language catalogs include the new editor/status text.
 - iOS and Android source transforms pass with the installed Expo preset.

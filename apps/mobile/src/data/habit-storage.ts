@@ -1,8 +1,9 @@
 import { achievementId } from './achievement-events';
 import { initializeEntries } from './habit-entries';
 import { HABIT_ICON_NAMES } from './habit-icons';
+import { isStreakScene } from './streak-scenes';
 import { type Habit } from './habit-types';
-import { isDateKey, type HabitRewards, type RetainedCollection, WALLPAPER_MILESTONES } from './habit-rewards';
+import { backfill75DayWallpaper, hasQuoteWallpaper, isDateKey, type HabitRewards, type RetainedCollection, WALLPAPER_MILESTONES } from './habit-rewards';
 import { normalizedHabitEmoji } from './habit-emoji';
 import { type HabitSnapshot } from './habit-archive';
 
@@ -61,7 +62,7 @@ function validRewards(value: unknown): value is HabitRewards {
   if (new Set(rewards.badges.map((entry) => entry.id)).size !== rewards.badges.length
     || new Set(rewards.badges.map((entry) => entry.cycle)).size !== rewards.badges.length) return false;
   if (!optional(value.selectedWallpaperEdition, (edition) => edition === 'landscape' || edition === 'quote')
-    || (value.selectedWallpaperEdition === 'quote' && (typeof value.selectedWallpaper !== 'number' || value.selectedWallpaper > 45))) return false;
+    || (value.selectedWallpaperEdition === 'quote' && !hasQuoteWallpaper(value.selectedWallpaper))) return false;
   return value.selectedWallpaper === undefined || rewards.wallpapers.some((entry) => entry.days === value.selectedWallpaper);
 }
 
@@ -110,6 +111,7 @@ function validHabit(value: unknown): value is Habit {
     || !color(value.color) || !iconFields(value) || !Array.isArray(value.checkIns) || !value.checkIns.every(isDateKey)
     || !object(value.notes) || !Object.entries(value.notes).every(([key, note]) => isDateKey(key) && text(note))) return false;
   if (!optional(value.demo, item => typeof item === 'boolean') || !optional(value.createdOn, isDateKey) || !optional(value.archived, (item) => typeof item === 'boolean')
+    || !optional(value.trackingStartedOn, (item) => isDateKey(item) && isDateKey(value.createdOn) && item <= value.createdOn)
     || !optional(value.archivedOn, (item) => value.archived === true && isDateKey(item))
     || !optional(value.archiveProtected, item => value.archived === true && typeof item === 'boolean')
     || !optional(value.archiveRecoveryOn, item => value.archived === true && isDateKey(item))
@@ -120,7 +122,7 @@ function validHabit(value: unknown): value is Habit {
     || !optional(value.reminderTimes, item => Array.isArray(item) && item.length <= 3 && new Set(item).size === item.length && item.every(time => text(time) && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)))
     || !optional(value.reminderDiscreet, item => typeof item === 'boolean')
     || !optional(value.remindersPaused, item => typeof item === 'boolean')
-    || !optional(value.rewards, validRewards) || !optional(value.entries, validEntries) || !optional(value.configurationHistory, validHistory)) return false;
+    || !optional(value.streakScene, isStreakScene) || !optional(value.rewards, validRewards) || !optional(value.entries, validEntries) || !optional(value.configurationHistory, validHistory)) return false;
   return deliveryMatches(value as unknown as Habit) && optional(value.tracking, (item) => object(item) && ['yes-no', 'count', 'measure'].includes(item.kind as string)
     && optional(item.target, (target) => typeof target === 'number' && Number.isFinite(target) && target >= 0)
     && optional(item.unit, text) && optional(item.onTap, (tap) => tap === 'add-one' || tap === 'enter-total'));
@@ -141,7 +143,8 @@ export function decodeHabits(raw: string): HabitSnapshot {
   if (new Set(ids).size !== ids.length) throw invalid();
   const freeHabitIds = value.freeHabitIds;
   if (freeHabitIds !== undefined && (!Array.isArray(freeHabitIds) || !freeHabitIds.every(text) || new Set(freeHabitIds).size !== freeHabitIds.length)) throw invalid();
-  return { habits: value.version === 1 ? value.habits.map(initializeEntries) : value.habits, retainedCollections,
+  const habits = value.version === 1 ? value.habits.map(initializeEntries) : value.habits;
+  return { habits: habits.map(backfill75DayWallpaper), retainedCollections: retainedCollections.map(backfill75DayWallpaper),
     ...(freeHabitIds === undefined ? {} : { freeHabitIds }) };
 }
 
@@ -151,19 +154,29 @@ export function encodeHabits(snapshot: HabitSnapshot): string {
   return raw;
 }
 
-export function createHabitPersistence(storage: { getItem: (key: string) => Promise<string | null>; setItem: (key: string, value: string) => Promise<unknown> }) {
+export function createHabitPersistence(storage: { getItem: (key: string) => Promise<string | null>; setItem: (key: string, value: string) => Promise<unknown>; removeItem: (key: string) => Promise<unknown> }) {
   let queue: Promise<unknown> = Promise.resolve();
+  async function retireLegacy() {
+    try { await storage.removeItem(LEGACY_HABIT_STORAGE_KEY); } catch { /* Retry cleanup on the next successful load. */ }
+  }
   return {
     async flush() { await queue.catch(() => undefined); },
     async load(): Promise<HabitSnapshot | null> {
       const read = queue.catch(() => undefined).then(async () => {
         const raw = await storage.getItem(HABIT_STORAGE_KEY);
-        if (raw !== null) return decodeHabits(raw);
+        if (raw !== null) {
+          const snapshot = decodeHabits(raw);
+          await retireLegacy();
+          return snapshot;
+        }
         const legacy = await storage.getItem(LEGACY_HABIT_STORAGE_KEY);
         if (legacy === null) return null;
         const migrated = decodeHabits(legacy);
-        // Commit only a validated v2 snapshot; retain the untouched v1 source.
-        await storage.setItem(HABIT_STORAGE_KEY, encodeHabits(migrated));
+        const encoded = encodeHabits(migrated);
+        await storage.setItem(HABIT_STORAGE_KEY, encoded);
+        // Keep the original until the replacement is readable after the write.
+        if (await storage.getItem(HABIT_STORAGE_KEY) !== encoded) throw Error('Migrated habits could not be verified.');
+        await retireLegacy();
         return migrated;
       });
       queue = read;

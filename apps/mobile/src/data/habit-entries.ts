@@ -19,10 +19,15 @@ export function latestRecord(habit: Habit, day: string) {
   const records = habit.entries?.[day] ?? [];
   return records[records.length - 1];
 }
+export function trackingStart(habit: Habit) {
+  return habit.trackingStartedOn ?? habit.createdOn;
+}
+
 export function dayProgress(habit: Habit, day: string, today: string) {
   const configuration = configurationOn(habit, day);
   const date = new Date(day + 'T12:00:00');
-  const scheduled = (!habit.createdOn || day >= habit.createdOn) && configuration.repeatDays.includes((date.getDay() + 6) % 7);
+  const start = trackingStart(habit);
+  const scheduled = (!start || day >= start) && configuration.repeatDays.includes((date.getDay() + 6) % 7);
   const record = latestRecord(habit, day);
   const amount = record?.value.kind === 'amount' ? record.value.amount : undefined;
   let status: 'future' | 'unscheduled' | 'unlogged' | 'complete' | 'partial' | 'failed';

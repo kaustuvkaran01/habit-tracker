@@ -4,11 +4,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createLocalEraser } from '../data/local-erasure';
 import { clearOwnedReminders } from '../services/reminder-notifications';
 import { clearBackupFiles } from '../services/backup-files';
+import { clearWidgetData } from '../services/habit-widget';
 import { resetHapticsAfterErase } from '../utils/feedback';
 import { createTranslator, resolveLocale } from '../i18n/locale';
 import { control, layout, space } from './design-tokens';
 
-const eraser = createLocalEraser(AsyncStorage, clearOwnedReminders, clearBackupFiles);
+const eraser = createLocalEraser(AsyncStorage, clearOwnedReminders, async () => { await clearWidgetData(); await clearBackupFiles(); });
 const Context = createContext<{ erase: () => Promise<void> }>({ async erase() { throw Error('Reset unavailable'); } });
 export function LocalResetBoundary({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<'loading' | 'ready' | 'erasing' | 'failed'>('loading');
@@ -17,7 +18,10 @@ export function LocalResetBoundary({ children }: { children: ReactNode }) {
   const t = createTranslator(resolveLocale('system'));
   useEffect(() => {
     let active = true;
-    void eraser.recover().then(() => { if (active) { resetHapticsAfterErase(); setPhase('ready'); } })
+    void eraser.recover().then(async () => {
+      await clearBackupFiles().catch(() => undefined);
+      if (active) { resetHapticsAfterErase(); setPhase('ready'); }
+    })
       .catch(() => { if (active) setPhase('failed'); });
     return () => { active = false; };
   }, [attempt]);

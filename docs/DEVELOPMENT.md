@@ -84,3 +84,15 @@ Haptics add `expo-haptics` (`~58.0.7`, installed version `58.0.7`) locally at `a
 Run `npm run check` from `apps/mobile` for the complete local regression suite. Individual `check:*` scripts remain available. Native API tests use mocks; actual layout, vibration, export and lifecycle behavior still require device testing.
 
 The app is linked to the existing Expo project `@kaustuvkarans-team/habit-tracker` (ID `94a0dd2e-6093-4ef4-9055-b0952017b4b7`), recorded in `apps/mobile/app.json`. EAS CLI was run through `npm exec` with its tool files cached under `.cache/npm/_npx/`. Linking was verified with `eas project:info`; this step did not start a build or deployment.
+
+## Reorder habits
+
+In Settings → Reorder Habits, hold a row (including its three-line grip) and drag it vertically onto another row. The visible up/down buttons have been replaced by drag handles. Drop saves one move-to action and updates the order used by all three Home views. Only active habits appear; archived slots/history and earned rewards stay intact. This Settings tool is available independently of Overview's Home drag preference.
+
+The shared drag component keeps pointer motion on the UI thread, provides activation/drop haptics, respects Reduce Motion for row settling, and releases its interaction lock on drop, cancellation or unmount. Parent scrolling, sheet pull-down and back-swipe dismissal pause during an active drag, then resume. Scroll the list normally before starting a hold to reach other rows. VoiceOver users have position announcements and bounded Move up/Move down actions instead of visible arrow buttons. Single-item and empty lists cannot start a drag.
+
+`npm run check:drag` covers gesture handlers and one-write store ordering, retained history/archive slots, reload and failed-save retry; `check:settings` and `check:first-use` cover page wiring and parent interaction locks. The full suite passes locally. Inspect actual drag activation, scrolling, drop/layout animation, cancellation, VoiceOver and back navigation on iPhone/iPad in both themes; no native device gesture acceptance is claimed by mocked checks.
+
+## Small iOS widget
+
+The first widget source/configuration and committed-data publisher are implemented. See [L11](L11-WIDGETS.md) for behavior, approved local dependencies, provisional identifiers, privacy/erasure and native acceptance steps. `npm run check:widgets` covers its data, navigation, publication and isolated layout boundaries. `npm start` still selects Expo Go; a separate approved development build is needed to display the widget. Native verification was explicitly left for later. No native build, simulator or global installation was performed, and there is no direct app-closed logging yet.

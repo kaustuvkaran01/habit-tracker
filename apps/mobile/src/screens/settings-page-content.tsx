@@ -1,7 +1,9 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { useRef } from 'react';
+import { type LayoutRectangle, StyleSheet, Text, View } from 'react-native';
 import Pressable from '../components/haptic-pressable';
 import { HabitIcon } from '../components/habit-ui';
 import AppIcon from '../components/app-icon';
+import DraggableHabit from '../components/draggable-habit';
 import { PreferenceIcon, usePreferenceStyles } from '../components/preference-ui';
 import { control, layout, space } from '../components/design-tokens';
 import { createThemedStyles, useTheme } from '../components/theme';
@@ -20,7 +22,8 @@ export const SETTINGS_PAGE_TITLES = {
 } as const;
 export type SettingsPage = keyof typeof SETTINGS_PAGE_TITLES;
 type Props = { page: SettingsPage; habits: Habit[]; today: Date; access: Entitlement; backupTools?: BackupScreenProps;
-  onBackupBusyChange: (busy: boolean) => void; onRestore: (id: string) => void; onMove: (id: string, direction: -1 | 1) => void };
+  onBackupBusyChange: (busy: boolean) => void; onRestore: (id: string) => void; onMove: (id: string, direction: -1 | 1) => void;
+  onMoveTo: (id: string, targetId: string) => void; onReorderDraggingChange: (dragging: boolean) => void };
 
 // Exhaustive routing: a missing/new page cannot silently display reorder tools.
 // Navigation and retained dismissal content remain owned by SettingsScreen.
@@ -32,7 +35,7 @@ export default function SettingsPageContent(props: Props) {
     case 'backup': return props.backupTools ? <BackupScreen {...props.backupTools} onBusyChange={props.onBackupBusyChange} /> : null;
     case 'theme': return <AppearanceSettings />;
     case 'archived': return <ArchivedSettings habits={props.habits} today={props.today} access={props.access} onRestore={props.onRestore} />;
-    case 'reorder': return <ReorderSettings habits={props.habits} onMove={props.onMove} />;
+    case 'reorder': return <ReorderSettings habits={props.habits} onMove={props.onMove} onMoveTo={props.onMoveTo} onReorderDraggingChange={props.onReorderDraggingChange} />;
     default: { const unhandled: never = props.page; return unhandled; }
   }
 }
@@ -83,22 +86,29 @@ function ArchivedSettings({ habits, today, access, onRestore }: Pick<Props, 'hab
   </>;
 }
 
-function ReorderSettings({ habits, onMove }: Pick<Props, 'habits' | 'onMove'>) {
+function ReorderSettings({ habits, onMove, onMoveTo, onReorderDraggingChange }: Pick<Props, 'habits' | 'onMove' | 'onMoveTo' | 'onReorderDraggingChange'>) {
   const { t } = useTranslation(), styles = useStyles(), shared = usePreferenceStyles();
+  const positions = useRef<Record<string, LayoutRectangle>>({});
   const active = habits.filter(habit => !habit.archived);
   return <>
-    <Text style={shared.muted}>{t('Use the arrows to change the order of your habits in all three home views.')}</Text>
+    <Text style={shared.muted}>{t('Hold a habit, then drag it to a new position.')}</Text>
     {active.length === 0 ? <View style={styles.empty}><Text style={styles.emptyTitle}>{t('No active habits')}</Text><Text style={shared.muted}>{t('Add or restore a habit to arrange it here.')}</Text></View>
-      : <View style={shared.group}>{active.map((habit, index) => <View key={habit.id} style={[styles.row, index > 0 && styles.divider]}>
+      : <View style={shared.group}>{active.map((habit, index) => <DraggableHabit key={habit.id} id={habit.id} axis="vertical" enabled={active.length > 1}
+        positions={positions} onDrop={onMoveTo} onDragStateChange={onReorderDraggingChange} style={[styles.row, styles.reorderRow, index > 0 && styles.divider]}
+        accessible accessibilityRole="adjustable" accessibilityLabel={habit.name} accessibilityState={{ disabled: active.length < 2 }}
+        accessibilityHint={t('Drag to reorder. Use actions to move up or down.')}
+        accessibilityValue={{ min: 1, max: active.length, now: index + 1, text: t('Position {value0} of {value1}', { value0: index + 1, value1: active.length }) }}
+        accessibilityActions={[
+          ...(index > 0 ? [{ name: 'decrement', label: t('Move {value0} {value1}', { value0: habit.name, value1: t('up') }) }] : []),
+          ...(index < active.length - 1 ? [{ name: 'increment', label: t('Move {value0} {value1}', { value0: habit.name, value1: t('down') }) }] : []),
+        ]}
+        onAccessibilityAction={event => {
+          if (event.nativeEvent.actionName === 'decrement' && index > 0) onMove(habit.id, -1);
+          if (event.nativeEvent.actionName === 'increment' && index < active.length - 1) onMove(habit.id, 1);
+        }}>
         <HabitIcon habit={habit} /><Text style={styles.rowLabel}>{habit.name}</Text>
-        {([-1, 1] as const).map(direction => {
-          const disabled = direction === -1 ? index === 0 : index === active.length - 1;
-          return <Pressable key={direction} accessibilityRole="button" accessibilityLabel={t('Move {value0} {value1}', { value0: habit.name, value1: t(direction === -1 ? 'up' : 'down') })}
-            disabled={disabled} accessibilityState={{ disabled }} onPress={() => onMove(habit.id, direction)} style={[styles.move, disabled && styles.disabled]}>
-            <AppIcon name={direction === -1 ? 'chevron-up' : 'chevron-down'} size={19} />
-          </Pressable>;
-        })}
-      </View>)}</View>}
+        <View accessible={false} pointerEvents="none" style={styles.dragHandle}><AppIcon name="drag-handle" size={20} /></View>
+      </DraggableHabit>)}</View>}
   </>;
 }
 const useStyles = createThemedStyles(colors => StyleSheet.create({
@@ -111,6 +121,6 @@ const useStyles = createThemedStyles(colors => StyleSheet.create({
   checkedRadio: { borderColor: colors.accentText }, radioDot: { width: 11, height: 11, borderRadius: 6, backgroundColor: colors.accentText },
   empty: { alignItems: 'center', paddingVertical: space.xxl, gap: space.sm }, emptyTitle: { color: colors.text, fontSize: 18, fontWeight: '600' },
   restore: { minHeight: control.touch, justifyContent: 'center', paddingHorizontal: space.xs }, restoreText: { color: colors.accentText, fontSize: 14, fontWeight: '600' },
-  move: { width: control.touch, height: control.touch, borderRadius: control.touch / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.control },
-  pressed: { opacity: 0.65 }, disabled: { opacity: 0.25 },
+  reorderRow: { backgroundColor: colors.panel }, dragHandle: { width: control.touch, height: control.touch, alignItems: 'center', justifyContent: 'center' },
+  pressed: { opacity: 0.65 },
 }));

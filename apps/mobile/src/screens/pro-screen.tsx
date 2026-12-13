@@ -22,7 +22,6 @@ const FEATURES: { title: string; description: string; symbol: PreferenceSymbol; 
   { ...PRO_CAPABILITIES.widgets, symbol: 'grid', color: '#64A4F5' },
   { ...PRO_CAPABILITIES['multiple-reminders'], symbol: 'bell', color: '#EF747F' },
   { ...PRO_CAPABILITIES['dashboard-customization'], symbol: 'grid', color: '#33CCBF' },
-  { title: 'Compact List', description: 'Choose how many days and habit names to display.', symbol: 'list', color: '#29BFDA' },
   { title: 'Keep archived habits', description: 'Your archived habits stay here while you have Pro.', symbol: 'archive', color: '#F39A4A' },
   { title: 'Support an Indie Developer', description: 'Help shape the future of Habit Tracker.', symbol: 'sparkle', color: '#BA8FE8' },
 ];

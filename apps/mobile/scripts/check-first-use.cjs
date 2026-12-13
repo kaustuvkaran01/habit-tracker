@@ -117,6 +117,7 @@ async function check() {
 
   const sh = harness();
   const pageModule = load('src/screens/settings-page-content.tsx', { 'react-native': native, '../components/theme': theme, '../i18n/context': locale,
+    '../components/draggable-habit': 'DraggableHabit',
     '../components/haptic-pressable': 'Pressable', '../components/habit-ui': { HabitIcon: 'HabitIcon' }, '../components/app-icon': 'AppIcon',
     '../components/preference-ui': { usePreferenceStyles: () => ({}), PreferenceIcon: 'PreferenceIcon' },
     './backup-screen': 'BackupScreen', './settings-guide-screen': 'Guide', './privacy-support-screen': 'PrivacySupport', './settings-preferences-screen': 'Preferences',
@@ -132,7 +133,7 @@ async function check() {
     '../components/wallpaper-preview': 'WallpaperPreview', '../components/app-icon': 'AppIcon', '../components/right-drawer': 'RightDrawer', './onboarding-screen': 'Onboarding',
     '../hooks/use-haptics-preference': () => ({ enabled: true, setEnabled() {} }), '../components/theme': theme, '../i18n/context': locale,
   }).default;
-  const sp = { visible: true, habits: history.habits, today, onClose() {}, onDismiss() {}, onOpenPro() {}, onOpenWallpapers() {}, onRestore() {}, onMove() {} };
+  const sp = { visible: true, habits: history.habits, today, onClose() {}, onDismiss() {}, onOpenPro() {}, onOpenWallpapers() {}, onRestore() {}, onMove() {}, onMoveTo() {} };
   const renderSettings = () => sh.render(() => Settings(sp)); tree = renderSettings();
   const pageContent = () => all(tree, n => n.type === pageModule.default)[0];
   const currentRoute = () => pageModule.default(pageContent().props);
@@ -165,6 +166,17 @@ async function check() {
   all(tree, n => n.type === 'RightDrawer')[0].props.onRequestClose(); tree = renderSettings();
   assert.equal(all(tree, n => n.type === 'RightDrawer')[0].props.visible, true, 'Busy backup blocks submenu dismissal');
   pageContent().props.onBackupBusyChange(false); tree = renderSettings();
+  rows.find(row => row.label === 'Reorder Habits').onPress(); tree = renderSettings();
+  assert.equal(currentRoute().props.onMoveTo, sp.onMoveTo, 'Settings forwards the saved move-to action');
+  pageContent().props.onReorderDraggingChange(true); tree = renderSettings();
+  const drawer = all(tree, n => n.type === 'RightDrawer')[0];
+  assert.equal(drawer.props.dismissDisabled, true); assert.equal(all(tree, n => n.type === 'Modal')[0].props.allowSwipeDismissal, false);
+  assert.equal(all(drawer, n => n.type === 'ScrollView')[0].props.scrollEnabled, false, 'Dragging pauses the competing parent scroll');
+  drawer.props.onRequestClose(); tree = renderSettings(); assert.equal(all(tree, n => n.type === 'RightDrawer')[0].props.visible, true);
+  pageContent().props.onReorderDraggingChange(false); tree = renderSettings();
+  assert.equal(all(tree, n => n.type === 'RightDrawer')[0].props.dismissDisabled, false);
+  assert.equal(all(all(tree, n => n.type === 'RightDrawer')[0], n => n.type === 'ScrollView')[0].props.scrollEnabled, true);
+  all(tree, n => n.type === 'RightDrawer')[0].props.onRequestClose(); tree = renderSettings(); assert.equal(all(tree, n => n.type === 'RightDrawer')[0].props.visible, false, 'Drop/cancel restores normal back/swipe navigation');
   console.log('First-use checks passed: empty installs, durable welcome/skip, existing data, duplicate actions, load/save failures and recovery, session bypass, the first real log/correction/archive/restore/reload, empty-state distinctions, onboarding controls and Settings navigation/audit.');
 }
 check().catch(error => { console.error(error); process.exitCode = 1; });

@@ -7,8 +7,8 @@ export type Entitlement =
   | { status: 'loading' | 'unavailable' }
   | { status: 'verified'; tier: 'free' | 'pro' };
 
-// There is deliberately no environment flag, local preference or preview-plan
-// selection that grants Pro. L19 replaces this adapter with purchase verification.
+// L19 replaces this production adapter with purchase verification.
+// Development preview access lives in the provider, outside purchase policy.
 export interface EntitlementAdapter { read(): Promise<Entitlement> }
 export const purchaseAdapter: EntitlementAdapter = {
   async read() { return { status: 'verified', tier: 'free' }; },
@@ -21,7 +21,7 @@ export const FREE_HABIT_LIMIT = 4;
 export function reminderLimit(entitlement: Entitlement) { return hasProAccess(entitlement) ? 3 : 1; }
 export const PRO_CAPABILITIES = {
   'active-habits': { title: 'Unlimited number of habits', description: 'Free includes four active habits. Archive one or explore Pro to add another.' },
-  analytics: { title: 'Charts & Statistics', description: 'See your consistency and progress over time.' },
+  analytics: { title: 'Charts & Statistics', description: 'See weekly reviews, trends and how you recover after missed days.' },
   'wallpaper-export': { title: 'Streak-based wallpapers', description: 'Earn the milestone, then export your wallpaper with Pro.' },
   'icloud-sync': { title: 'iCloud Sync', description: 'Optional cross-device iCloud sync is planned for Pro.' },
   'dashboard-customization': { title: 'Dashboard Customization', description: 'Choose which streaks, goals and categories you see.' },

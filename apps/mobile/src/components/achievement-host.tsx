@@ -1,7 +1,6 @@
-import Modal from './private-modal';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, AppState, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import Animated, { cancelAnimation, Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
+import { AccessibilityInfo, ActivityIndicator, AppState, BackHandler, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import Animated, { cancelAnimation, Easing, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { pendingAchievements, type Achievement, type AchievementClaim } from '../data/achievement-events';
 import { type Habit } from '../data/habit-types';
@@ -9,7 +8,8 @@ import { badgeDesignForCycle, WALLPAPER_ASPECT_RATIO } from '../data/collection-
 import { type WallpaperEdition, type WallpaperMilestone } from '../data/habit-rewards';
 import { useTranslation } from '../i18n/context';
 import { feedback } from '../utils/feedback';
-import { ChampionBadgeArt, CollectionWallpaper, WALLPAPER_TITLES } from './collection-art';
+import ChampionBadgeViewer from './champion-badge-viewer';
+import { CollectionWallpaper, WALLPAPER_TITLES } from './collection-art';
 import CollectionPreview, { type CollectionPreviewItem } from './collection-preview';
 import Pressable from './haptic-pressable';
 import AppIcon from './app-icon';
@@ -18,14 +18,14 @@ import { ACHIEVEMENT_REVEALS } from './achievement-reveals';
 import { useAppPrivacyCovered } from './app-privacy';
 import { createThemedStyles, useTheme } from './theme';
 
-type Phase = 'idle' | 'preparing' | 'ready' | 'error' | 'closing' | 'preview';
+type Phase = 'idle' | 'presenting' | 'preparing' | 'ready' | 'error' | 'preview';
 type Props = {
   habits: Habit[]; eligible: boolean; saving: boolean; storageError: 'load' | 'save' | null;
-  onClaim: (id: string) => Promise<AchievementClaim>; onDismissAll: () => Promise<boolean>; onRetry: () => Promise<boolean>;
+  onClaim: (id: string) => Promise<AchievementClaim>; onRetry: () => Promise<boolean>;
   onSelectWallpaper: (id: string, days: WallpaperMilestone, edition: WallpaperEdition) => void;
-  // Keep this controller mounted once while Home places the native presentation
-  // inside the currently active surface (Home or the habit-detail drawer).
-  children?: (presentation: ReactNode) => ReactNode;
+  // Home places the overlay inside the active screen and routes native back
+  // requests to it while the celebration or its preview is open.
+  children?: (presentation: ReactNode, onRequestClose: (() => void) | null) => ReactNode;
 };
 function Spark({ index, progress, color }: { index: number; progress: SharedValue<number>; color: string }) {
   const angle = index / 12 * Math.PI * 2;
@@ -36,7 +36,7 @@ function Spark({ index, progress, color }: { index: number; progress: SharedValu
 }
 const sparkStyle = { position: 'absolute' as const, left: '50%' as const, top: '50%' as const, width: 5, height: 9, borderRadius: 2 };
 
-export default function AchievementHost({ habits, eligible, saving, storageError, onClaim, onDismissAll, onRetry, onSelectWallpaper, children }: Props) {
+export default function AchievementHost({ habits, eligible, saving, storageError, onClaim, onRetry, onSelectWallpaper, children }: Props) {
   const covered = useAppPrivacyCovered();
   const { t } = useTranslation(), { colors, mode } = useTheme(), styles = useStyles(), insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -44,32 +44,59 @@ export default function AchievementHost({ habits, eligible, saving, storageError
   const [current, setCurrent] = useState<Achievement | null>(null), [phase, setPhase] = useState<Phase>('idle');
   const [onscreen, setOnscreen] = useState(false);
   const [active, setActive] = useState(AppState.currentState === 'active');
-  const [reduced, setReduced] = useState<boolean | null>(null), [retrying, setRetrying] = useState(false), [previewOpen, setPreviewOpen] = useState(false);
+  const initialReduced = useReducedMotion();
+  const [reduced, setReduced] = useState(initialReduced), [retrying, setRetrying] = useState(false), [previewOpen, setPreviewOpen] = useState(false);
   const generation = useRef(0), retryLock = useRef(false);
   const mounted = useRef(true), acquiring = useRef(false), played = useRef(new Set<string>());
-  const destination = useRef<'next' | 'preview' | 'dismiss' | null>(null);
   const progress = useSharedValue(1);
   useEffect(() => {
     mounted.current = true;
     const app = AppState.addEventListener('change', state => { setActive(state === 'active'); if (state !== 'active') { cancelAnimation(progress); progress.value = 1; } });
-    let live = true;
-    void AccessibilityInfo.isReduceMotionEnabled().then(value => { if (live) setReduced(value); }).catch(() => { if (live) setReduced(true); });
-    const motion = AccessibilityInfo.addEventListener('reduceMotionChanged', value => { setReduced(value); if (value) { cancelAnimation(progress); progress.value = 1; } });
+    setActive(AppState.currentState === 'active');
+    let live = true, preferenceChanged = false;
+    const motion = AccessibilityInfo.addEventListener('reduceMotionChanged', value => {
+      preferenceChanged = true;
+      setReduced(value);
+      if (value) { cancelAnimation(progress); progress.value = 1; }
+    });
+    void AccessibilityInfo.isReduceMotionEnabled().then(value => {
+      if (live && !preferenceChanged) setReduced(value);
+    }).catch(() => { /* Reanimated already supplied the startup preference. */ });
     return () => { live = false; mounted.current = false; app.remove(); motion.remove(); cancelAnimation(progress); };
   }, [progress]);
   useEffect(() => { if (covered) { cancelAnimation(progress); progress.value = 1; } }, [covered, progress]);
-  const mayPresent = eligible && active && !covered && reduced !== null;
+  const mayPresent = eligible && active && !covered;
+  const mayStartReveal = mayPresent && !saving && !storageError;
+  const visible = !!current && mayPresent && phase !== 'preview' && (phase !== 'presenting' || mayStartReveal);
   useEffect(() => {
-    if (!mayPresent || saving || storageError || current || phase !== 'idle' || acquiring.current || !queue.length) return;
+    if (!visible) setOnscreen(false);
+  }, [visible]);
+  useEffect(() => {
+    if (!mayStartReveal || current || phase !== 'idle' || !queue.length) return;
+    progress.value = reduced ? 1 : 0;
+    setOnscreen(false);
+    setCurrent(queue[0]);
+    setPhase('presenting');
+  }, [mayStartReveal, current, phase, queue, progress, reduced]);
+  useEffect(() => {
+    if (!mayStartReveal || !onscreen || !current || phase !== 'presenting' || acquiring.current) return;
+    // A queued reward survives an interrupted presentation. Only consume it
+    // after the overlay has been laid out inside the active screen.
     acquiring.current = true;
     const operation = ++generation.current;
-    const next = queue[0]; setCurrent(next); setPhase('preparing');
-    void onClaim(next.event.id).then(result => {
+    setPhase('preparing');
+    void onClaim(current.event.id).then(result => {
       if (!mounted.current || operation !== generation.current) return;
-      if (result === 'missing') { setCurrent(null); setPhase('idle'); } else { if (result === 'claimed') progress.value = reduced ? 1 : 0; setPhase(result === 'claimed' ? 'ready' : 'error'); }
-    }).catch(() => { if (mounted.current && operation === generation.current) setPhase('error'); })
+      if (result === 'missing') close('next');
+      else if (result === 'claimed') setPhase('ready');
+      else showClaimError();
+    }).catch(() => { if (mounted.current && operation === generation.current) showClaimError(); })
       .finally(() => { if (operation === generation.current) acquiring.current = false; });
-  }, [mayPresent, saving, storageError, current, phase, queue, onClaim]);
+  }, [mayStartReveal, onscreen, current, phase, onClaim]);
+  function showClaimError() {
+    progress.value = 1;
+    setPhase('error');
+  }
   useEffect(() => {
     if (current && !habits.some(habit => habit.id === current.habit.id && !habit.archived)) { generation.current++; acquiring.current = false; setCurrent(null); setPhase('idle'); setPreviewOpen(false); }
   }, [habits, current]);
@@ -92,23 +119,21 @@ export default function AchievementHost({ habits, eligible, saving, storageError
     if (!current) return;
     generation.current++; acquiring.current = false; setRetrying(false);
     cancelAnimation(progress); progress.value = 1;
-    destination.current = action;
-    if (action === 'dismiss') void onDismissAll().catch(() => undefined);
-    setPhase('closing');
-  }
-  function dismissed() {
     setOnscreen(false);
-    const next = destination.current;
-    if (!next) return; // Backgrounding or another editor pauses this same event.
-    destination.current = null;
-    if (next === 'preview') { setPhase('preview'); setPreviewOpen(true); }
+    if (action === 'dismiss' && queue.some(item => item.event.id === current.event.id)) {
+      void onClaim(current.event.id).catch(() => undefined);
+    }
+    if (action === 'preview') { setPhase('preview'); setPreviewOpen(true); }
     else { setCurrent(null); setPhase('idle'); }
   }
   useEffect(() => {
-    if (phase !== 'closing' || Platform.OS === 'ios') return;
-    const frame = requestAnimationFrame(dismissed);
-    return () => cancelAnimationFrame(frame);
-  }, [phase]);
+    if (!visible) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      close('dismiss');
+      return true;
+    });
+    return () => subscription.remove();
+  }, [visible, current?.event.id, onClaim]);
   async function retry() {
     if (retryLock.current) return;
     retryLock.current = true; setRetrying(true);
@@ -125,51 +150,57 @@ export default function AchievementHost({ habits, eligible, saving, storageError
     setPreviewOpen(false);
     if (Platform.OS !== 'ios') { setCurrent(null); setPhase('idle'); }
   }
-  if (!current) return children ? children(null) : null;
+  if (!current) return children ? children(null, null) : null;
   const badge = current.habit.rewards?.badges.find(item => item.cycle === current.event.cycle);
   const badgeDesign = badge ? badgeDesignForCycle(badge.cycle) : null;
   const previewItem: CollectionPreviewItem = current.event.kind === 'badge' && badge ? { kind: 'badge', badge } : { kind: 'wallpaper', days: current.event.days };
   const wallpaper = current.event.kind === 'wallpaper';
   const artWidth = wallpaper ? Math.max(112, Math.min(172, width - layout.inset * 4, (height - 330) * WALLPAPER_ASPECT_RATIO)) : Math.min(230, width - layout.inset * 4);
   const presentation = <>
-    <Modal visible={mayPresent && (phase === 'ready' || phase === 'error')} animationType="none" presentationStyle="overFullScreen" transparent
-      onRequestClose={() => close('dismiss')} onShow={() => setOnscreen(true)} onDismiss={dismissed}>
-      <View accessibilityViewIsModal onAccessibilityEscape={() => close('dismiss')} style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-        <View style={styles.top}><Pressable accessibilityRole="button" accessibilityLabel={t('Dismiss celebrations')} onPress={() => close('dismiss')} style={styles.close}><AppIcon name="close" size={control.icon} /></Pressable></View>
-        <ScrollView indicatorStyle={mode === 'dark' ? 'white' : 'black'} contentContainerStyle={styles.scroll}>
-          <View style={styles.content}>
-            <Text style={styles.eyebrow}>{t('A little progress. A lasting reward.')}</Text>
-            <Text accessibilityRole="header" style={styles.headline}>{phase === 'error' ? t('Your reward is waiting') : t(definition.title)}</Text>
-            <Text style={styles.habit}>{badge?.habitName ?? current.habit.name} · {t('{count} days', { count: current.event.days })}</Text>
-            <View style={{ minHeight: wallpaper ? artWidth / WALLPAPER_ASPECT_RATIO + space.xl : artWidth + space.xl, width: '100%', alignItems: 'center', justifyContent: 'center' }}>
-              {phase === 'ready' && !reduced && Array.from({ length: 12 }, (_, index) => <Spark key={index} index={index} progress={progress} color={index % 2 ? colors.accent : current.habit.color} />)}
-              <Animated.View style={[styles.art, artStyle]}>
-                {wallpaper ? <CollectionWallpaper days={current.event.days} width={artWidth} /> : badge && <ChampionBadgeArt cycle={badge.cycle} size={artWidth} />}
-              </Animated.View>
-            </View>
-            <Text style={styles.rewardName}>{wallpaper ? t(WALLPAPER_TITLES[current.event.days]) : badgeDesign ? `${t(badgeDesign.name)} · ${t(badgeDesign.virtue)}` : ''}</Text>
-            <Text style={styles.description}>{phase === 'error' ? t('Your reward stays in your collection. Try again to celebrate.') : wallpaper ? t('You earned a new wallpaper. Make your progress part of your day.') : t('Ninety days of showing up. This permanent badge is yours to keep.')}</Text>
-            {queue.length > 0 && <Text style={styles.small}>{t('More rewards are waiting')}</Text>}
-            {phase === 'error' ? <Pressable accessibilityRole="button" accessibilityLabel={t('Retry saving')} disabled={retrying} onPress={retry} style={styles.primary}>
-              {retrying ? <ActivityIndicator color={colors.onAccent} /> : <Text style={styles.primaryText}>{t('Retry saving')}</Text>}
-            </Pressable> : <>
-              <Pressable accessibilityRole="button" onPress={() => close('preview')} style={styles.primary}><AppIcon name={wallpaper ? 'wallpaper' : 'share'} size={control.icon} color={colors.onAccent} /><Text style={styles.primaryText}>{t(definition.action)}</Text></Pressable>
-              <Pressable accessibilityRole="button" onPress={() => close('next')} style={styles.secondary}><Text style={styles.secondaryText}>{t('Continue')}</Text></Pressable>
-            </>}
+    {visible && <View key={current.event.id} testID="achievement-reveal" accessibilityViewIsModal
+      onAccessibilityEscape={() => close('dismiss')} onLayout={() => setOnscreen(true)}
+      style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
+      <View style={styles.top}><Pressable accessibilityRole="button" accessibilityLabel={t('Close')} onPress={() => close('dismiss')} style={styles.close}><AppIcon name="close" size={control.icon} /></Pressable></View>
+      <ScrollView style={styles.viewport} contentContainerStyle={styles.scroll} contentInsetAdjustmentBehavior="never"
+        keyboardShouldPersistTaps="handled" indicatorStyle={mode === 'dark' ? 'white' : 'black'}>
+        <View style={styles.content}>
+          <Text style={styles.eyebrow}>{t('A little progress. A lasting reward.')}</Text>
+          <Text accessibilityRole="header" style={styles.headline}>{phase === 'error' ? t('Your reward is waiting') : t(definition.title)}</Text>
+          <Text style={styles.habit}>{wallpaper ? current.habit.name : badge?.habitName ?? current.habit.name} · {t('{count} days', { count: current.event.days })}</Text>
+          <View style={[styles.artStage, { minHeight: (wallpaper ? artWidth / WALLPAPER_ASPECT_RATIO : artWidth) + space.xl }]}>
+            {phase === 'ready' && !reduced && Array.from({ length: 12 }, (_, index) => <Spark key={index} index={index} progress={progress} color={index % 2 ? colors.accent : current.habit.color} />)}
+            <Animated.View pointerEvents={wallpaper ? 'none' : 'auto'} style={[styles.art, artStyle]}>
+              {wallpaper ? <CollectionWallpaper days={current.event.days} width={artWidth} /> : badge && <ChampionBadgeViewer cycle={badge.cycle} size={artWidth} active={onscreen && phase !== 'error'} />}
+            </Animated.View>
           </View>
-        </ScrollView>
-      </View>
-    </Modal>
+          <Text style={styles.rewardName}>{wallpaper ? t(WALLPAPER_TITLES[current.event.days]) : badgeDesign ? `${t(badgeDesign.name)} · ${t(badgeDesign.virtue)}` : ''}</Text>
+          <Text style={styles.description}>{phase === 'error' ? t('Your reward stays in your collection. Try again to celebrate.') : wallpaper ? t('You earned a new wallpaper. Make your progress part of your day.') : t('Ninety days of showing up. This permanent badge is yours to keep.')}</Text>
+          {queue.some(item => item.event.id !== current.event.id) && <Text style={styles.small}>{t('More rewards are waiting')}</Text>}
+        </View>
+        <View style={styles.actions}>
+          {phase === 'error' ? <Pressable accessibilityRole="button" accessibilityLabel={t('Retry saving')} disabled={retrying} onPress={retry} style={styles.primary}>
+            {retrying ? <ActivityIndicator color={colors.onAccent} /> : <Text style={styles.primaryText}>{t('Retry saving')}</Text>}
+          </Pressable> : phase === 'ready' ? <>
+            <Pressable accessibilityRole="button" onPress={() => close('preview')} style={styles.primary}><AppIcon name={wallpaper ? 'wallpaper' : 'share'} size={control.icon} color={colors.onAccent} /><Text style={styles.primaryText}>{t(definition.action)}</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={() => close('next')} style={styles.secondary}><Text style={styles.secondaryText}>{t('Continue')}</Text></Pressable>
+          </> : <ActivityIndicator color={colors.accentText} />}
+        </View>
+      </ScrollView>
+    </View>}
     <CollectionPreview visible={previewOpen} habit={current.habit} item={previewItem} onClose={closePreview}
       onDismiss={() => { if (phase === 'preview' && !previewOpen) { setCurrent(null); setPhase('idle'); } }}
       onSelectWallpaper={(days, edition) => onSelectWallpaper(current.habit.id, days, edition)} />
   </>;
-  return children ? children(presentation) : presentation;
+  return children ? children(presentation, phase === 'preview' ? closePreview : () => close('dismiss')) : presentation;
 }
 const useStyles = createThemedStyles(c => StyleSheet.create({
-  screen: { flex: 1, backgroundColor: c.background }, top: { width: '100%', maxWidth: layout.content, alignSelf: 'center', paddingHorizontal: layout.inset, paddingTop: space.xs, alignItems: 'flex-end' },
+  screen: { ...StyleSheet.absoluteFill, zIndex: 1000, elevation: 1000, backgroundColor: c.background }, top: { width: '100%', maxWidth: layout.content, alignSelf: 'center', paddingHorizontal: layout.inset, paddingTop: space.xs, alignItems: 'flex-end' },
   close: { width: control.touch, height: control.touch, borderRadius: control.touch / 2, backgroundColor: c.control, alignItems: 'center', justifyContent: 'center' },
-  scroll: { flexGrow: 1, paddingHorizontal: layout.inset, paddingTop: space.sm, paddingBottom: layout.section, justifyContent: 'center' }, content: { width: '100%', maxWidth: layout.preview, alignSelf: 'center', alignItems: 'center', gap: space.md },
+  viewport: { flex: 1, minHeight: 0 },
+  scroll: { flexGrow: 1, paddingHorizontal: layout.inset, paddingVertical: space.md, gap: space.md },
+  content: { flexGrow: 1, width: '100%', maxWidth: layout.preview, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', gap: space.md },
+  artStage: { width: '100%', alignItems: 'center', justifyContent: 'center' },
+  actions: { width: '100%', maxWidth: layout.preview, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', gap: space.xs, minHeight: control.primary + control.touch + space.xs },
   eyebrow: { color: c.accentText, fontSize: typeSize.caption, textAlign: 'center' }, headline: { color: c.text, fontSize: 30, fontWeight: '700', textAlign: 'center' }, habit: { color: c.muted, fontSize: typeSize.label, textAlign: 'center' },
   art: { borderRadius: radius.control, overflow: 'hidden' }, rewardName: { color: c.text, fontSize: typeSize.title, fontWeight: '600', textAlign: 'center' }, description: { color: c.muted, fontSize: typeSize.label, lineHeight: 21, textAlign: 'center' }, small: { color: c.muted, fontSize: typeSize.caption },
   primary: { width: '100%', minHeight: control.primary, borderRadius: radius.primary, padding: space.md, backgroundColor: c.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xs }, primaryText: { color: c.onAccent, fontSize: typeSize.action, fontWeight: '600', textAlign: 'center', flexShrink: 1 },

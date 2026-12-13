@@ -6,13 +6,10 @@ import Pressable from './haptic-pressable';
 import { type Habit } from '../data/habit-types';
 import AppIcon from './app-icon';
 import { normalizedHabitEmoji } from '../data/habit-emoji';
-import { accentForeground, createThemedStyles, useTheme } from './theme';
+import { lightHabitIconInk, mixHexColors } from '../data/habit-share';
+import { createThemedStyles, useTheme } from './theme';
 
 export const topPadding = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) + 18 : 18;
-export type HabitView = 'grid' | 'list' | 'month';
-export const habitViews: { id: HabitView; label: string }[] = [
-  { id: 'grid', label: 'Activity grid' }, { id: 'list', label: 'Five-day checklist' }, { id: 'month', label: 'Monthly calendars' },
-];
 
 export function RoundButton({ label, children, accent = false, onPress, disabled = false, compact = false }: {
   label: string; children: ReactNode; accent?: boolean; onPress: () => void; disabled?: boolean; compact?: boolean;
@@ -30,24 +27,23 @@ export function RoundButton({ label, children, accent = false, onPress, disabled
 
 export function ShareIcon({ color }: { color?: string }) { return <AppIcon name="share" color={color} />; }
 export function SettingsIcon() { return <AppIcon name="gear" />; }
-export function ChartIcon() { return <AppIcon name="chart" />; }
-export function ViewIcon({ view }: { view: HabitView }) {
-  return <AppIcon name={view === 'grid' ? 'view-grid' : view === 'list' ? 'view-list' : 'view-month'} />;
-}
 
 export function HabitIcon({ habit, size = 36, bare = false, round = false }: {
   habit: Pick<Habit, 'icon' | 'color' | 'emoji'>; size?: number; bare?: boolean; round?: boolean;
 }) {
   const styles = useStyles();
-  const { mode } = useTheme();
+  const { colors, mode } = useTheme();
+  const light = mode === 'light';
+  const chip = light && !bare ? mixHexColors(colors.panel, habit.color, 0.32) : colors.panel;
+  const ink = light ? lightHabitIconInk(habit.color, chip) : habit.color;
   return <View style={[styles.habitIcon, {
     width: size, height: size, borderRadius: size * (round ? 0.5 : 0.3),
-    backgroundColor: bare ? 'transparent' : `${habit.color}1C`,
-    borderWidth: bare ? 0 : StyleSheet.hairlineWidth, borderColor: `${habit.color}24`,
+    backgroundColor: bare ? 'transparent' : light ? chip : `${habit.color}1C`,
+    borderWidth: bare ? 0 : StyleSheet.hairlineWidth, borderColor: light ? mixHexColors(chip, habit.color, 0.28) : `${habit.color}24`,
   }]}>
     {habit.icon === 'emoji'
       ? <Text allowFontScaling={false} style={[styles.emoji, { fontSize: size * 0.56, lineHeight: size * 0.78 }]}>{normalizedHabitEmoji(habit.emoji ?? '') ?? '✨'}</Text>
-      : <AppIcon name={habit.icon} size={size * 0.58} color={accentForeground(habit.color, mode)} strokeWidth={1.75} />}
+      : <AppIcon name={habit.icon} size={size * 0.58} color={ink} strokeWidth={light ? 2.05 : 1.75} />}
   </View>;
 }
 
@@ -59,7 +55,7 @@ export function Checkmark({ color }: { color?: string }) {
   return <AppIcon name="check" size={22} color={color ?? colors.muted} strokeWidth={1.9} />;
 }
 
-export function Toolbar({ onAdd, onSettings, onPro, onWallpapers, onCharts }: { onAdd: () => void; onSettings: () => void; onPro: () => void; onWallpapers: () => void; onCharts: () => void }) {
+export function Toolbar({ onAdd, onSettings, onPro, onWallpapers }: { onAdd: () => void; onSettings: () => void; onPro: () => void; onWallpapers: () => void }) {
   const { t } = useTranslation();
   const styles = useStyles();
   const { colors } = useTheme();
@@ -68,7 +64,6 @@ export function Toolbar({ onAdd, onSettings, onPro, onWallpapers, onCharts }: { 
     <View style={styles.toolbarRight}>
       <RoundButton label={t("Pro")} compact onPress={onPro}><View style={styles.proBadge}><Text allowFontScaling={false} style={styles.proText}>PRO</Text></View></RoundButton>
       <RoundButton label={t("Wallpapers and badges")} compact onPress={onWallpapers}><AppIcon name="wallpaper" /></RoundButton>
-      <RoundButton label={t("Charts")} compact onPress={onCharts}><ChartIcon /></RoundButton>
       <RoundButton label={t("Add a habit")} compact accent onPress={onAdd}><AppIcon name="plus" color={colors.onAccent} size={24} /></RoundButton>
     </View>
   </View>;

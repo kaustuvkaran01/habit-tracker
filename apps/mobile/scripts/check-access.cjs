@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const { readdirSync } = require('node:fs');
+const { join } = require('node:path');
 const { load, harness, tick } = require('./check-actions.cjs');
 const { FREE_ACCESS: FREE, PRO_ACCESS: PRO, PRO_CAPABILITIES, canUse, reminderLimit, canAddHabits, loggingHabitIds, actionAccessIssue, effectivePreferences, purchaseAdapter } = load('src/data/pro-access.ts');
 const { DEFAULT_PREFERENCES } = load('src/data/app-preferences.ts');
@@ -6,7 +8,7 @@ const { habitFromDraft, emptyDraft } = load('src/data/habit-draft.ts');
 const { dateFromKey, addDays } = load('src/data/habit-calendar.ts');
 const { archiveHabit, restoreHabit, reconcileArchive, archivedDaysLeft } = load('src/data/habit-archive.ts');
 const { encodeHabits, decodeHabits } = load('src/data/habit-storage.ts');
-const { reconcileRewards } = load('src/data/habit-rewards.ts');
+const { reconcileRewards, WALLPAPER_MILESTONES } = load('src/data/habit-rewards.ts');
 const { dictionaries, translatedLanguages, messageKey } = load('src/i18n/translations.ts');
 const { createTranslator } = load('src/i18n/locale.ts');
 const today = dateFromKey('2026-11-08'), day = '2026-11-08';
@@ -21,6 +23,22 @@ function all(node, test) {
 }
 async function check() {
   assert.deepEqual(await purchaseAdapter.read(), FREE, 'Production preview adapter cannot grant Pro');
+  for (const development of [true, false]) {
+    const preview = harness();
+    let reads = 0;
+    global.__DEV__ = development;
+    try {
+      const { ProAccessProvider } = load('src/components/pro-access.tsx', {
+        react: { ...preview.react, createContext: () => ({ Provider: 'AccessProvider' }) },
+        '../data/pro-access': { PRO_ACCESS: PRO, purchaseAdapter: { read: async () => { reads++; return FREE; } } },
+      });
+      const renderPreview = () => preview.render(() => ProAccessProvider({ children: null })).props.value;
+      assert.deepEqual(renderPreview(), development ? PRO : { status: 'loading' });
+      await tick();
+      assert.deepEqual(renderPreview(), development ? PRO : FREE);
+      assert.equal(reads, development ? 0 : 1, 'Release access still goes through the adapter');
+    } finally { delete global.__DEV__; }
+  }
   for (const capability of Object.keys(PRO_CAPABILITIES)) {
     for (const access of [FREE, ...uncertain]) assert.equal(canUse(capability, access), false, `${capability} requires verified Pro`);
     assert.equal(canUse(capability, PRO), true);
@@ -103,32 +121,50 @@ async function check() {
   assert.equal(decodeHabits(raw).habits.length, 6, 'Offline uncertainty preserves all saved history');
 
   // Screen guards execute before rendering analytics or calling image APIs.
-  const native = { Modal: 'Modal', View: 'View', Text: 'Text', ScrollView: 'ScrollView', StyleSheet: { create: s => s }, Platform: { OS: 'ios' },
+  const native = { Modal: 'Modal', Image: 'Image', View: 'View', Text: 'Text', ScrollView: 'ScrollView', StyleSheet: { create: s => s }, Platform: { OS: 'ios' },
     useWindowDimensions: () => ({ width: 390, height: 844 }), Alert: { alert() {} } };
   const theme = { useTheme: () => ({ mode: 'dark', colors: {} }), createThemedStyles: f => () => f({}) };
-  const shared = { usePreferenceStyles: () => ({}), SheetHeader: 'SheetHeader' };
+  const shared = { usePreferenceStyles: () => ({}), SheetHeader: 'SheetHeader', PrimaryButton: 'PrimaryButton' };
   const locale = { useTranslation: () => ({ t: createTranslator('en'), locale: 'en' }) };
-  const charts = load('src/screens/charts-screen.tsx', { react: h.react, 'react-native': native,
+  const charts = load('src/screens/charts-screen.tsx', { react: h.react, 'react-native': native, 'react-native-reanimated': {}, '../components/analytics-entrance': {},
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
     '../components/pro-access': { useProAccess: () => access }, './pro-screen': 'ProScreen', '../components/haptic-pressable': 'Pressable',
-    '../components/habit-ui': { HabitIcon: 'HabitIcon' }, '../components/preference-ui': shared, '../components/analytics-line-chart': 'LineChart',
+    '../components/habit-ui': { HabitIcon: 'HabitIcon' }, '../components/preference-ui': shared, '../components/analytics-line-chart': 'LineChart', '../components/weekly-review-card': 'WeeklyReview',
     '../components/app-icon': 'AppIcon', '../components/theme': theme, '../i18n/context': locale }).default;
-  access = FREE; assert.equal(charts({}).type, 'ProScreen');
-  access = PRO; assert.notEqual(charts({}).type, 'ProScreen');
+  let analyticsUpgrade = 0;
+  for (const locked of [FREE, ...uncertain]) {
+    access = locked;
+    const tree = charts({ onUpgrade: () => analyticsUpgrade++ });
+    assert.equal(tree.type, 'View');
+    all(tree, node => node.type === 'PrimaryButton')[0].props.onPress();
+  }
+  assert.equal(analyticsUpgrade, 3);
+  access = PRO; assert.equal(charts({}).type.name, 'ChartsContent');
   let captureCalls = 0, shareCalls = 0, upgradeCalls = 0;
   const ph = harness();
-  const Preview = load('src/components/collection-preview.tsx', { react: ph.react, 'react-native': native,
+  const wrapper = harness(); let previewRuntime = wrapper.react;
+  const Preview = load('src/components/collection-preview.tsx', { react: new Proxy({}, { get: (_target, name) => previewRuntime[name] }), 'react-native': native,
+    './champion-badge-viewer': 'BadgeViewer', 'react-native-gesture-handler': { GestureHandlerRootView: 'GestureRoot' },
     './private-modal': 'Modal',
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
     'react-native-view-shot': { captureRef: async () => { captureCalls++; return 'file'; }, releaseCapture() {} },
     'expo-sharing': { isAvailableAsync: async () => { shareCalls++; return true; }, shareAsync: async () => { shareCalls++; } },
-    './haptic-pressable': 'Pressable', './preference-ui': shared, './collection-art': { CollectionWallpaper: 'Wallpaper', ChampionBadgeArt: 'Badge', WALLPAPER_TITLES: { 7: 'Dawn' } },
+    './haptic-pressable': 'Pressable', './preference-ui': shared, './collection-art': { CollectionWallpaper: 'Wallpaper', WALLPAPER_TITLES: { 7: 'Dawn', 60: 'Momentum', 75: 'Ridgeline', 90: 'The Summit' } },
+    './badge-art': { ChampionBadgeArt: 'Badge', badgeFrontSource: () => 1 },
     './app-icon': 'AppIcon', './theme': theme, '../utils/feedback': { feedback() {} }, '../i18n/context': locale,
     './pro-access': { useProAccess: () => access }, './pro-upgrade': { useProUpgrade: () => ({ request: cap => { upgradeCalls++; return canUse(cap, access); }, sheet: null }) } }).default;
   const earned = reconcileRewards({ ...make('earned'), createdOn: '2026-11-01', checkIns: ['2026-11-01','2026-11-02','2026-11-03','2026-11-04','2026-11-05','2026-11-06','2026-11-07'] }, today);
   access = FREE;
   const props = { visible: true, habit: earned, item: { kind: 'wallpaper', days: 7 }, onClose() {}, onSelectWallpaper() { throw Error('Free cannot select'); } };
-  const content = Preview(props).props.children;
+  function previewContent(properties) {
+    previewRuntime = wrapper.react;
+    const sheet = wrapper.render(() => Preview(properties));
+    sheet.props.onShow();
+    const opened = wrapper.render(() => Preview(properties));
+    previewRuntime = ph.react;
+    return opened.props.children.props.children;
+  }
+  const content = previewContent(props);
   let tree = ph.render(() => content.type(content.props));
   const exportButton = all(tree, n => n.type === 'Pressable' && n.props.onPress).at(-1);
   assert.equal(exportButton.props.disabled, false, 'Locked artwork still offers the upgrade route before image loading');
@@ -137,17 +173,82 @@ async function check() {
   global.requestAnimationFrame = callback => callback();
   const badge = { id: 'earned:cycle:1', cycle: 1, earnedOn: day, habitName: earned.name, habitColor: earned.color, habitIcon: earned.icon };
   const badgeHabit = { ...earned, rewards: { ...earned.rewards, badges: [badge] } };
-  const badgeContent = Preview({ ...props, habit: badgeHabit, item: { kind: 'badge', badge } }).props.children;
+  const badgeContent = previewContent({ ...props, habit: badgeHabit, item: { kind: 'badge', badge } });
   // This content uses the Preview module's hook runtime, so mount it with ph.
   tree = ph.render(() => badgeContent.type(badgeContent.props));
   all(tree, n => n.props?.collapsable === false)[0].props.ref.current = 'native-view';
-  all(tree, n => n.props?.collapsable === false)[0].props.onLayout();
+  assert.equal(all(tree, n => n.type === 'Pressable' && n.props.onPress).at(-1).props.disabled, true, 'Sharing waits for the patch artwork');
+  all(tree, n => n.type === 'Image')[0].props.onLoad();
+  const artFrame = all(tree, n => n.type === 'View' && n.props.onLayout && n.props.collapsable !== false)[0];
+  artFrame.props.onLayout({ nativeEvent: { layout: { x: 10, y: 24, width: 200, height: 200 } } });
   tree = ph.render(() => badgeContent.type(badgeContent.props));
+  assert.equal(all(tree, n => n.type === 'BadgeViewer')[0].props.active, true, 'The badge spins once the popup is shown');
   const share = all(tree, n => n.type === 'Pressable' && n.props.onPress).at(-1);
   assert.equal(share.props.disabled, false);
   await share.props.onPress();
   assert.equal(captureCalls, 1); assert.equal(shareCalls, 2, 'Free can capture and share earned badges');
   assert.equal(upgradeCalls, 1, 'Free badge sharing does not request an upgrade');
+  const lockedContent = previewContent({ ...props, habit: badgeHabit, item: { kind: 'locked-badge', cycle: 2 } });
+  tree = ph.render(() => lockedContent.type(lockedContent.props));
+  assert.equal(all(tree, n => n.type === 'Badge')[0].props.earned, false, 'Upcoming patch previews render a locked front');
+  assert.equal(all(tree, n => n.type === 'BadgeViewer')[0].props.earned, false, 'The viewer displays the locked reverse');
+  assert.equal(all(tree, n => n.type === 'Pressable' && n.props.onPress).length, 0, 'Locked patches cannot be shared');
+  access = PRO;
+  const { WALLPAPER_EXPORT_SIZE } = load('src/data/collection-design.ts');
+  assert.deepEqual(WALLPAPER_EXPORT_SIZE, { width: 1179, height: 2556 });
+  const awarded = { ...earned, rewards: { ...earned.rewards, wallpapers: [60, 75, 90].map(days => ({ days, cycle: 1, earnedOn: day })) } };
+  for (const days of [60, 75, 90]) {
+    let selectedArtwork;
+    const variantHooks = harness();
+    const variantContent = previewContent({ ...props, habit: awarded, item: { kind: 'wallpaper', days },
+      onSelectWallpaper: (milestone, edition) => { selectedArtwork = [milestone, edition]; } });
+    previewRuntime = variantHooks.react;
+    const renderVariant = () => variantHooks.render(() => variantContent.type(variantContent.props));
+    let variant = renderVariant();
+    const quote = all(variant, node => node.type === 'Pressable' && node.props.accessibilityRole === 'tab')[1];
+    assert.equal(!!quote, days !== 75, 'Only milestones with quote artwork show a quote option');
+    quote?.props.onPress();
+    variant = renderVariant();
+    const expectedEdition = days === 75 ? 'landscape' : 'quote';
+    const art = all(variant, node => node.type === 'Wallpaper')[0];
+    assert.equal(art.props.edition, expectedEdition);
+    art.props.onReady();
+    variant = renderVariant();
+    all(variant, node => node.props?.collapsable === false)[0].props.ref.current = 'wallpaper';
+    const exportVariant = all(variant, node => node.type === 'Pressable' && node.props.accessibilityRole === 'button').at(-1);
+    assert.equal(exportVariant.props.disabled, false);
+    await exportVariant.props.onPress();
+    assert.deepEqual(selectedArtwork, [days, expectedEdition], 'Export equips the selected edition');
+  }
+  const files = readdirSync(join(__dirname, '../assets/wallpapers'));
+  const assets = Object.fromEntries(files.map(file => [`../../assets/wallpapers/${file}`, file]));
+  const { CollectionWallpaper } = load('src/components/collection-art.tsx', {
+    ...assets, 'react-native': { ...native, Platform: { select: choices => choices.ios } },
+    'react-native-svg': { __esModule: true, default: 'Svg', G: 'G', Text: 'SvgText' }, '../i18n/context': locale,
+  });
+  for (const days of WALLPAPER_MILESTONES) {
+    let ready = false;
+    const art = CollectionWallpaper({ days, width: 270, onReady: () => { ready = true; } });
+    const image = all(art, node => node.type === 'Image')[0];
+    assert.ok(image.props.source.startsWith(`day-${String(days).padStart(2, '0')}-`));
+    assert.equal(image.props.resizeMode, 'cover');
+    assert.equal(ready, false);
+    image.props.onLoad();
+    assert.equal(ready, true, 'A landscape is ready after its background loads');
+    const typography = all(art, node => node.type === 'G')[0];
+    assert.equal(typography.props.fontFamily, 'System');
+    assert.equal(typography.props.textAnchor, 'middle');
+    const numeral = all(typography, node => node.type === 'SvgText' && node.props.children === days)[0];
+    assert.equal(numeral.props.fontWeight, '800');
+    assert.equal(numeral.props.fontSize, '70');
+    assert.equal(numeral.props.y, '323', 'All streak wallpapers use the original number placement');
+  }
+  for (const [days, expected] of [[7, 'winning.jpg'], [60, 'day-60-momentum.jpg'], [90, 'day-90-summit.jpg']]) {
+    const quote = CollectionWallpaper({ days, width: 270, edition: 'quote' });
+    const art = quote.type(quote.props);
+    assert.equal(all(art, node => node.type === 'Image')[0].props.source, expected);
+    assert.equal(all(art, node => node.type === 'SvgText').length, 0, 'The quote edition keeps its typography');
+  }
   delete global.requestAnimationFrame;
   const prefHarness = harness();
   let savedPrefs = JSON.stringify(prefs), prefWrites = 0;

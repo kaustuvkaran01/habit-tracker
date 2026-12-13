@@ -65,13 +65,13 @@ The standalone recovery, observation and supporting-day sections were deferred f
 
 ## L04 — Achievement animations and a reusable trigger system
 
-Implemented locally on 8 November 2026 with the confirmed once-per-habit wallpaper policy and one celebration for each new cycle badge. [Implementation and delivery contract](L04-ACHIEVEMENTS.md) record the local checks and at-most-once presentation policy. Native animation, interruption and accessibility acceptance remain pending.
+Implemented locally on 8 November, updated on 21 November to celebrate every activity/cycle wallpaper unlock and each cycle badge. Reveals now use an overlay in the active screen. [Implementation and delivery contract](L04-ACHIEVEMENTS.md) record the checks and saved acknowledgement policy. Device animation, interruption and accessibility acceptance remain pending.
 
 - [x] Define reward-earned events with stable identities, such as a habit/cycle/milestone combination, separate from screen animations and haptics.
 - [x] Build one animation host and event-to-animation registry. Queue multiple rewards and provide completion/dismiss callbacks so new effects can be added centrally.
 - [x] Create wallpaper and badge reveals using the actual earned artwork, coordinated motion and haptics, a clear achievement message, and View/Share actions.
 - [x] Decide whether a wallpaper earned again by another habit or cycle receives a repeat celebration. Persist delivery state to prevent unintended replay on ordinary startup, re-renders or opening the collection.
-- [x] Handle interrupted reveals, app backgrounding, save failures, backdated entries and migrated history. Seed/demo data must never trigger personal achievements.
+- [x] Handle interrupted reveals, app backgrounding, save failures, backdated entries and migrated history. Newly earned rewards from explicit logging also celebrate on saved sample activities. Historical migration stays quiet.
 - [ ] Verify the locally implemented Reduce Motion, quick dismissal, disabled haptics and editor-protection paths on physical iPhone/iPad devices, including native sheet transitions and process interruption.
 
 Done when a genuine unlock produces one appropriate celebration and remains available in the collection afterwards.
@@ -109,7 +109,7 @@ Code review updated 8 November 2026. This distinguishes existing screens from un
 | Screen or entry point | Current state | Remaining work / owner |
 |---|---|---|
 | Home, detail, calendar, notes, Add/Edit | Yes/No and numeric logging, day states, corrections and notes implemented | L07 empty/first-log/help states implemented; L02/L07 device acceptance remains |
-| Theme, Archived Habits, Reorder Habits | Working submenus | L05 limits/recovery policy implemented locally; native and verified-purchase acceptance in L15/L19 |
+| Theme, Archived Habits, Reorder Habits | Working submenus; Reorder uses held vertical drag rows with grips and screen-reader move actions | L05 policy implemented locally; drag feel, parent scrolling/dismissal, accessibility and verified-purchase acceptance in L15/L19 |
 | Wallpapers, badges and share previews | Collection/export plus queued artwork reveals implemented locally | L04 native/lifecycle/accessibility acceptance; L05 paid export boundaries implemented; device/billing acceptance pending |
 | Charts | Balanced layout, habit/period selection, smooth/straight line graphs, selected-date details and expandable weekday/activity counts implemented locally | L03 physical-device accessibility/layout acceptance; L05 policy implemented; native/billing acceptance pending |
 | Count/Measure daily entry | Add 1/Enter total, unit-aware historical records, explicit zero, correction/undo drawer and save retry implemented | L02 physical-device acceptance |
@@ -143,7 +143,7 @@ Implemented locally on 8 November 2026. [Implementation, package record and acce
 
 Implemented locally on 8 November 2026. [Format, package record, restore/erase policy and acceptance checklist](L09-BACKUP-RESTORE.md). The project-local file packages were explicitly approved. Physical file round-trip and native interruption acceptance remain open; L09 is not signed off for release.
 
-The L02 migration retains a v1 recovery record alongside v2; erase-all and migration cleanup must cover both.
+Migration now retires the v1 recovery record after a verified v2 read. Erase-all still covers both keys.
 
 - [x] Add versioned file export and restore covering habits, entries, notes, schedules, reminder times and earned collections; preserve device-specific preferences and permission on restore.
 - [x] Validate imports and show a preview. Add missing IDs while keeping existing copies, or explicitly confirm replacement. Publish restored state only after its snapshot save succeeds. Restore is Free; excess habits stay saved under the four-habit logging allowance. Imported reminders start paused and historical celebrations do not replay.
@@ -174,11 +174,15 @@ Apple requires accurate app privacy information and applicable SDK/API declarati
 
 ## L11 — Small single-habit widget
 
-Product requirement if included in L01. It needs native development and release builds.
+Product requirement if included in L01. It needs native development and release builds. [Implementation and remaining acceptance](L11-WIDGETS.md). Native verification was explicitly deferred by the user on 8 November.
+
+- [x] Implement the small iOS layout/configuration, per-instance selection, committed snapshot publisher, guarded tap-to-open routing, Pro policy and local-erasure cleanup. Local regression/config/layout-registry checks pass; this is not native acceptance.
 
 - [ ] Let each small widget choose one habit and show its identity, compact progress and appropriate action.
 - [ ] Share durable state with the app. Verify actions and later reconciliation while the app is closed and offline, including numeric tracking.
 - [ ] Handle archived/deleted habits, stale snapshots, midnight, private labels, multiple instances and the chosen Free/Pro policy.
+
+The source covers these display/lifecycle cases with mocks. Real device verification and direct app-closed logging remain open. Production still grants Free access only until L19; no widget Pro bypass was added. The existing Expo Go workflow stays available, but Expo Go cannot host the native extension.
 
 ## L12 — Future app accounts and iOS/Android continuity
 

@@ -60,6 +60,17 @@ async function run() {
     const off = engine('off'); await off.service.initializeHaptics(); off.service.feedback(); assert.equal(off.calls.length, 0, 'Saved opt-out survives a reload');
     const failedRead = engine(); failedRead.storage.getItem = async () => { throw Error('Cannot read'); };
     await failedRead.service.initializeHaptics(); failedRead.service.feedback(); assert.equal(failedRead.calls.length, 0, 'Failed preference reads default to quiet');
+    for (const saved of ['on', 'off']) {
+      const recovering = engine(saved);
+      let reads = 0;
+      recovering.storage.getItem = async () => { if (++reads === 1) throw Error('Temporary read failure'); return saved; };
+      await recovering.service.initializeHaptics();
+      assert.equal(recovering.calls.length, 0, 'The failed read is silent');
+      recovering.service.feedback('completion');
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(reads, 2, 'The next interaction retries a transient startup failure');
+      assert.deepEqual(recovering.calls, saved === 'on' ? [['impact', 'medium']] : [], 'Recovery still honours the saved opt-out');
+    }
     const race = engine(); let release;
     race.storage.getItem = () => new Promise(resolve => { release = resolve; });
     const initializing = race.service.initializeHaptics(); await race.service.setHapticsEnabled(false); release('on'); await initializing;

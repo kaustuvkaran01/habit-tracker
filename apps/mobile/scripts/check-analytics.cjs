@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { load, harness } = require('./check-actions.cjs');
 const { habitAnalytics, amountSeriesKey } = load('src/data/habit-analytics.ts');
+const { weeklyReview } = load('src/data/weekly-review.ts');
 const { dateFromKey, dateKey, addDays } = load('src/data/habit-calendar.ts');
 const { currentConfiguration, initializeEntries } = load('src/data/habit-entries.ts');
 const { emptyDraft, habitFromDraft } = load('src/data/habit-draft.ts');
@@ -12,6 +13,48 @@ function record(habit, day, value, configuration = currentConfiguration(habit)) 
 }
 const analyze = (habit, range = 7, now = today) => habitAnalytics(habit, now, range);
 const freeze = value => { if (value && typeof value === 'object') { Object.values(value).forEach(freeze); Object.freeze(value); } return value; };
+const reviewToday = dateFromKey('2026-11-11');
+const firstMonday = dateFromKey('2026-09-14');
+const mondays = Array.from({ length: 9 }, (_, i) => dateKey(addDays(firstMonday, i * 7)));
+const saturdays = Array.from({ length: 8 }, (_, i) => dateKey(addDays(firstMonday, i * 7 + 5)));
+const routine = (id, name, repeatDays, checkIns, createdOn = dateKey(firstMonday)) => ({
+  id, name, repeatDays, checkIns, createdOn, notes: {}, color: '#AABBCC', icon: 'pulse',
+});
+const workout = routine('workout', 'Workout', [0, 4], [...mondays, '2026-11-06', '2026-11-15']);
+const journal = routine('journal', 'Journal', [5], saturdays);
+const recentHabit = routine('fresh', 'Fresh', [0], ['2026-11-02', '2026-11-09'], '2026-11-02');
+const archivedReview = { ...routine('archived', 'Archived', [0, 1, 2, 3, 4, 5, 6], []), archived: true, archivedOn: '2026-11-10' };
+const reviewHabits = freeze([workout, journal, recentHabit, archivedReview]);
+const weekly = weeklyReview(reviewHabits, reviewToday, 1);
+assert.deepEqual([weekly.previousStart, weekly.lastStart, weekly.end], ['2026-10-26', '2026-11-02', '2026-11-08']);
+assert.deepEqual(weekly.last, { completed: 3, scheduled: 3 }, 'Only comparable active habits contribute');
+assert.deepEqual(weekly.previous, { completed: 2, scheduled: 3 });
+assert.equal(weekly.biggestChange.habitName, 'Workout');
+assert.deepEqual(weekly.recovery, { recovered: 4, opportunities: 4 }, 'Recovery skips rest days and can cross the review boundary');
+assert.deepEqual(weekly.suggestion, { habitName: 'Workout', weekday: 4, completed: 1, scheduled: 8 });
+assert.equal(weeklyReview(reviewHabits, reviewToday, 0).end, '2026-11-07', 'Review follows the configured first day of the week');
+assert.deepEqual(weeklyReview(reviewHabits, dateFromKey('2026-11-10'), 1), weekly, 'Once the week closes, its review stays stable while the new week is in progress');
+assert.equal(weeklyReview([recentHabit], reviewToday, 1).last.scheduled, 0);
+assert.equal(weeklyReview([{ ...workout, createdOn: '2026-10-19' }], reviewToday, 1).suggestion, null, 'Four weak weekdays are too few for a suggestion');
+assert.equal(weeklyReview([{ ...workout, checkIns: [] }], reviewToday, 1).suggestion, null, 'No weekday suggestion for a dormant habit');
+const rescheduled = { ...workout, configurationHistory: [
+  { effectiveOn: null, configuration: currentConfiguration(workout) },
+  { effectiveOn: '2026-11-09', configuration: { ...currentConfiguration(workout), repeatDays: [0] } },
+] };
+const updatedWeek = weeklyReview([rescheduled], reviewToday, 1);
+assert.deepEqual(updatedWeek.last, { completed: 2, scheduled: 2 }, 'Past completion uses the historical schedule');
+assert.equal(updatedWeek.suggestion, null, 'A weekday removed from the schedule cannot be suggested');
+const finalMiss = { ...workout, checkIns: mondays };
+assert.deepEqual(weeklyReview([finalMiss], reviewToday, 1).recovery, { recovered: 4, opportunities: 4 }, 'The in-progress week cannot resolve a recovery opportunity');
+const countReview = make({ createdOn: '2026-10-26', repeatDays: [0, 4], tracking: { kind: 'count', target: 3 } });
+record(countReview, '2026-11-02', { kind: 'amount', amount: 2 });
+record(countReview, '2026-11-06', { kind: 'amount', amount: 3 });
+assert.deepEqual(weeklyReview([countReview], reviewToday, 1).last, { completed: 1, scheduled: 2 }, 'Partial amounts do not meet the daily goal');
+const quitReview = { ...countReview, habitType: 'quit', entries: {} };
+record(quitReview, '2026-11-02', { kind: 'amount', amount: 0 });
+record(quitReview, '2026-11-06', { kind: 'amount', amount: 4 });
+assert.deepEqual(weeklyReview([quitReview], reviewToday, 1).last, { completed: 1, scheduled: 2 }, 'Quit goals count an explicit zero and exclude over-limit days');
+
 const numeric = make({ repeatDays: [0, 2, 4] });
 record(numeric, '2026-11-02', { kind: 'amount', amount: 3.5 });
 record(numeric, '2026-11-04', { kind: 'amount', amount: 1.5 });
@@ -64,7 +107,7 @@ assert.equal(analyze(pattern, 7).bestWeekday, null, 'Small samples remain descri
 const year = analyze(make({ createdOn: '2023-01-01' }), 365, dateFromKey('2024-03-10'));
 assert.equal(year.days.length, 365); assert.equal(new Set(year.days.map(d => d.day)).size, 365); assert.ok(year.days.some(d => d.day === '2024-02-29'));
 
-const { analyticsChart, linePath, plotSegments, targetPath, chartLayout, chartIndexAt } = load('src/data/analytics-chart.ts');
+const { analyticsChart, linePath, plotSegments, plotTrace, traceYAt, targetPath, chartLayout, chartIndexAt } = load('src/data/analytics-chart.ts');
 const key = amountSeriesKey({ configuration: currentConfiguration(mixed) });
 const numericPoints = analyticsChart(mixed, '2026-11-07', ms.days, ms.historyStart, key);
 assert.equal(numericPoints.length, 7, 'Switching units cannot compress calendar spacing');
@@ -85,6 +128,16 @@ const newTrend = analyticsChart(fresh, '2026-11-07', analyze(fresh).days, fresh.
 assert.equal(newTrend[0].value, null, 'A new habit has no finished-day trend yet');
 assert.deepEqual(analyticsChart(fresh, '2026-11-07', [], fresh.createdOn, null), []);
 assert.equal(plotSegments([{ x: 0, y: 1 }, null, { x: 2, y: 3 }, { x: 3, y: 4 }]).length, 2, 'Gaps are separate paths');
+const samples = [{ x: 12, y: 25 }, { x: 42, y: 11 }, { x: 65, y: 32 }];
+for (const smooth of [true, false]) {
+  const { spans, path } = plotTrace(samples, smooth);
+  assert.equal(path, linePath(samples, smooth));
+  for (const sample of samples) assert.equal(traceYAt(spans, sample.x), sample.y);
+  assert.ok(traceYAt(spans, 20) > 11 && traceYAt(spans, 20) < 25);
+  if (!smooth) assert.equal(traceYAt(spans, 27), 18);
+  const next = plotTrace([{ x: 80, y: 10 }, { x: 95, y: 40 }], smooth).spans;
+  assert.equal(traceYAt([...spans, ...next], 72), null, 'The tracing dot disappears in gaps');
+}
 assert.equal(linePath([], true), ''); assert.equal(linePath([{ x: 0, y: 0 }], true), 'M 0 0');
 assert.equal(linePath([{ x: 0, y: 0 }, { x: 1, y: 2 }], false), 'M 0 0 L 1 2');
 assert.ok(targetPath([{ x: 0, y: 2 }, { x: 10, y: 4 }]).includes('H 5 V 4 H 10'), 'Historical goals change as steps, not smoothed targets');
@@ -114,34 +167,76 @@ function all(node, test) {
   return [...(test(node) ? [node] : []), ...all(node.props?.children, test)];
 }
 const text = (tree, label) => all(tree, n => n.type === 'Text' && [n.props.children].flat(Infinity).join('') === label).length > 0;
-const h = harness(); let fontScale = 1, closes = 0, mode = 'dark';
+function animationMock(react, { reduced = false, runTiming = target => target } = {}) {
+  const interpolate = (value, [from, to], [start, end]) => start + (end - start) * Math.max(0, Math.min(1, (value - from) / (to - from)));
+  return { __esModule: true, default: { View: 'AnimatedView', Text: 'AnimatedText', ScrollView: 'AnimatedScrollView' },
+    Extrapolation: { CLAMP: 'clamp' }, Easing: { linear: value => value }, ReduceMotion: { System: 'system' }, interpolate,
+    useReducedMotion: () => reduced, useSharedValue: value => react.useRef({ value }).current,
+    useAnimatedStyle: updater => updater(), useDerivedValue: updater => ({ value: updater() }),
+    useAnimatedScrollHandler: handler => handler,
+    useAnimatedReaction: (prepare, reactTo) => {
+      const next = prepare(), previous = react.useRef(null);
+      react.useEffect(() => { reactTo(next, previous.current); previous.current = next; }, [next]);
+    },
+    withTiming: runTiming, cancelAnimation() {},
+  };
+}
+const h = harness(); let fontScale = 1, mode = 'dark';
 const native = { View: 'View', Text: 'Text', ScrollView: 'ScrollView', StyleSheet: { create: s => s, hairlineWidth: 1 }, useWindowDimensions: () => ({ fontScale }) };
 const theme = { useTheme: () => ({ colors: {}, mode }), createThemedStyles: f => () => f({}) };
 const Screen = load('src/screens/charts-screen.tsx', {
   '../components/pro-access': { useProAccess: () => ({ status: 'verified', tier: 'pro' }) }, './pro-screen': 'ProScreen',
-  react: h.react, 'react-native': native, 'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
-  '../components/haptic-pressable': 'Pressable', '../components/habit-ui': { HabitIcon: 'HabitIcon' }, '../components/app-icon': 'AppIcon', '../components/analytics-line-chart': 'LineChart',
+  react: h.react, 'react-native': native, 'react-native-reanimated': animationMock(h.react), 'react-native-safe-area-context': { useSafeAreaInsets: () => ({ left: 0, right: 0, bottom: 0 }) },
+  '../components/weekly-review-card': 'WeeklyReview', '../components/haptic-pressable': 'Pressable', '../components/habit-ui': { HabitIcon: 'HabitIcon' }, '../components/app-icon': 'AppIcon', '../components/analytics-line-chart': 'LineChart',
+  '../components/analytics-entrance': { AnalyticsIntro: 'AnalyticsIntro', useAnalyticsMetricStyles: () => ({}), useAnalyticsEntrance: () => ({ showing: false, viewport: { height: 650 } }) },
   '../components/preference-ui': { SheetHeader: 'SheetHeader', usePreferenceStyles: () => ({}) }, '../components/theme': theme,
   '../i18n/context': { useTranslation: () => ({ t: createTranslator('en'), locale: 'en' }) },
 }).ChartsContent;
-const props = { habits: [mixed, { ...yes, id: 'yes', name: 'Practice' }], today, onClose: () => closes++ };
+const props = { habits: [mixed, { ...yes, id: 'yes', name: 'Practice', color: '#25CBE2' }], today, weekStartsOn: 0, bottomInset: 158 };
 const render = () => h.render(() => Screen(props)); let tree = render();
+assert.equal(all(tree, node => node.type === 'WeeklyReview')[0].props.habits, props.habits);
+assert.equal(all(tree, node => node.type === 'WeeklyReview')[0].props.weekStartsOn, 0);
+const reviewHarness = harness();
+const ReviewCard = load('src/components/weekly-review-card.tsx', {
+  react: reviewHarness.react, 'react-native': native, './app-icon': 'AppIcon', './haptic-pressable': 'Pressable', './theme': theme,
+  '../i18n/context': { useTranslation: () => ({ t: createTranslator('en'), locale: 'en' }) },
+}).default;
+const reviewRender = () => reviewHarness.render(() => ReviewCard({ habits: reviewHabits, today: reviewToday, weekStartsOn: 1 }));
+let reviewCard = reviewRender();
+assert.ok(text(reviewCard, 'Weekly Review'));
+assert.ok(text(reviewCard, '3 of 3 scheduled days last week · 2 of 3 scheduled days the week before'));
+assert.equal(text(reviewCard, 'Bounce back'), false);
+const openReview = all(reviewCard, node => node.type === 'Pressable')[0];
+assert.equal(openReview.props.accessibilityState.expanded, false);
+openReview.props.onPress();
+reviewCard = reviewRender();
+assert.equal(all(reviewCard, node => node.type === 'Pressable')[0].props.accessibilityState.expanded, true);
+assert.ok(text(reviewCard, 'Biggest change · Workout'));
+assert.ok(text(reviewCard, 'After a miss, you completed the next scheduled day 4 out of 4 times.'));
+assert.ok(text(reviewCard, 'Schedule suggestion · Workout'));
+assert.ok(text(reviewCard, 'Fri: 1 of 8 scheduled days completed. Would a different time or day work better?'));
 let chart = all(tree, n => n.type === 'LineChart')[0]; assert.equal(chart.props.points.length, 7); assert.equal(chart.props.numeric, true); assert.equal(chart.props.smooth, true);
+assert.equal(chart.props.color, mixed.color);
+assert.ok(all(tree, n => n.props?.accessible && /^\d+%$/.test(n.props.accessibilityLabel)).length, 'The digits and percent sign are announced together');
+assert.equal(all(tree, n => n.type === 'AnimatedScrollView')[0].props.contentContainerStyle.at(-1).paddingBottom, 158);
 assert.equal(all(tree, n => n.props?.accessibilityLabel === 'Inspect next day')[0].props.disabled, false);
 chart.props.onSelect(1); tree = render(); chart = all(tree, n => n.type === 'LineChart')[0]; assert.equal(chart.props.selected, 1); assert.ok(text(tree, '2 km'));
 assert.equal(text(tree, 'Weekday patterns'), false, 'Secondary details start collapsed');
 all(tree, n => n.props?.accessibilityLabel === 'More details')[0].props.onPress(); tree = render(); assert.ok(text(tree, 'Weekday patterns'));
+assert.ok(text(tree, 'These totals run through yesterday. Days off count toward your streak after your next check-in.'));
+assert.ok(!text(tree, 'Based on saved schedules and the rules recorded for each day. Changes to old entries update these results.'));
 all(tree, n => n.props?.accessibilityLabel === 'More details')[0].props.onPress(); tree = render(); assert.equal(text(tree, 'Weekday patterns'), false);
 all(tree, n => n.props?.accessibilityLabel === 'Smooth graph')[0].props.onPress(); tree = render(); assert.equal(all(tree, n => n.type === 'LineChart')[0].props.smooth, false);
 all(tree, n => n.type === 'Pressable' && text(n, '7 days'))[0].props.onPress(); tree = render();
 assert.equal(all(tree, n => n.type === 'Pressable' && text(n, '7 days'))[0].props.accessibilityState.checked, true);
+all(tree, n => n.type === 'LineChart')[0].props.onSelect(5); tree = render();
 all(tree, n => n.props?.accessibilityLabel === 'Inspect next day')[0].props.onPress(); tree = render(); assert.ok(text(tree, 'Today')); assert.ok(all(tree, n => n.type === 'Text').some(n => [n.props.children].flat(Infinity).join('').startsWith('In progress')));
 all(tree, n => n.props?.accessibilityLabel === 'Inspect next day')[0].props.onPress(); tree = render(); assert.equal(all(tree, n => n.type === 'LineChart')[0].props.selected, 6, 'Even direct repeated next actions cannot leave the plotted range');
 all(tree, n => n.props?.accessibilityLabel === 'Practice')[0].props.onPress(); tree = render();
 assert.equal(all(tree, n => n.props?.accessibilityLabel === 'Practice')[0].props.accessibilityState.checked, true);
 assert.ok(text(tree, '7-day consistency')); assert.equal(all(tree, n => n.type === 'LineChart')[0].props.numeric, false);
-mode = 'light'; tree = render(); assert.equal(all(tree, n => n.type === 'LineChart')[0].props.color, '#4263A8');
-all(tree, n => n.type === 'SheetHeader')[0].props.onClose(); assert.equal(closes, 1);
+mode = 'light'; tree = render(); assert.equal(all(tree, n => n.type === 'LineChart')[0].props.color, '#25CBE2');
+assert.ok(!text(tree, 'Analytics'), 'The chart page has no fixed heading');
 // Five habits, including long names, keep a compact visible chip and a full
 // accessible name. Minimum heights allow larger text to grow without clipping.
 const names = ['Read', 'Workout', 'Drink water', 'Practice a language every morning before breakfast', 'Walk outside'];
@@ -164,22 +259,34 @@ props.habits = []; tree = render(); assert.ok(text(tree, 'Your progress starts w
 // Exercise the native graph's measurement, tap/drag arbitration and screen-reader
 // actions separately from the screen. This is a handler test, not device gesture QA.
 const gh = harness(); let pan, selected = 3;
+const timingCalls = [];
+const chartAnimation = animationMock(gh.react, { runTiming: (value, settings) => { timingCalls.push(settings); return value; } });
 const Graph = load('src/components/analytics-line-chart.tsx', {
   react: { ...gh.react, useId: () => ':chart:' },
-  'react-native': { ...native, PanResponder: { create: config => { pan = config; return { panHandlers: {} }; } } },
+  'react-native': native, 'react-native-reanimated': chartAnimation,
+  'react-native-gesture-handler': { GestureDetector: 'GestureDetector', usePanGesture: config => { pan = config; return config; } },
   'react-native-svg': { default: 'Svg', __esModule: true, ...Object.fromEntries(['Circle', 'Defs', 'Line', 'LinearGradient', 'Path', 'Stop', 'Text'].map(name => [name, name === 'Text' ? 'SvgText' : name])) },
   './theme': theme, '../i18n/context': { useTranslation: () => ({ t: createTranslator('en'), locale: 'en' }) },
 }).default;
-const graphProps = { points: numericPoints, selected, onSelect: i => { selected = i; }, smooth: true, color: '#4263A8', numeric: true, valueLabel: 'Walking, November 4, 1.5 km, partial' };
-const renderGraph = () => gh.render(() => Graph(graphProps)); tree = renderGraph();
-tree.props.ref.current = { measureInWindow: callback => callback(100) };
-tree.props.onLayout({ nativeEvent: { layout: { width: 320 } } }); tree = renderGraph();
+const pager = { handlerTag: 12 };
+const graphProps = { pager, ready: false, viewportHeight: 350, sectionTop: { value: 500 }, scrollY: { value: 0 }, points: numericPoints, selected, onSelect: i => { selected = i; }, smooth: true, color: '#4263A8', numeric: true, valueLabel: 'Walking, November 4, 1.5 km, partial' };
+const renderGraph = () => gh.render(() => Graph(graphProps)).props.children; tree = renderGraph();
+tree.props.onLayout({ nativeEvent: { layout: { width: 320, y: 0 } } }); tree = renderGraph();
+assert.equal(timingCalls.length, 0, 'The trace waits for the entrance');
+graphProps.ready = true; tree = renderGraph();
+assert.equal(timingCalls.length, 0, 'The trace waits for the graph to enter the viewport');
+graphProps.scrollY.value = 270; tree = renderGraph();
+assert.equal(timingCalls.at(-1).reduceMotion, 'system');
+graphProps.scrollY.value = 0; tree = renderGraph();
+graphProps.scrollY.value = 270; tree = renderGraph();
+assert.equal(timingCalls.length, 1, 'Scrolling back to the same graph does not replay it');
 assert.equal(tree.props.accessibilityRole, 'adjustable');
-assert.equal(pan.onMoveShouldSetPanResponder(null, { dx: 15, dy: 1 }), true);
-assert.equal(pan.onMoveShouldSetPanResponder(null, { dx: 3, dy: 20 }), false, 'Vertical scroll is not claimed by the chart');
-pan.onPanResponderMove({ nativeEvent: { pageX: 100 + chartLayout(320, 1).left, pageY: 0 } }); assert.equal(selected, 0, 'Gesture coordinates account for the modal/tablet inset');
+assert.equal(pan.block, pager, 'Chart inspection takes priority over the dashboard pager');
+assert.deepEqual(pan.activeOffsetX, [-6, 6]);
+assert.deepEqual(pan.failOffsetY, [-6, 6], 'Vertical scroll is not claimed by the chart');
+pan.onUpdate({ x: chartLayout(320, 1).left }); assert.equal(selected, 0, 'Gesture coordinates are local to the plot');
 tree.props.onAccessibilityAction({ nativeEvent: { actionName: 'increment' } }); assert.equal(selected, 4);
-tree.props.onTouchStart({ nativeEvent: { pageX: 410, pageY: 30 } }); tree.props.onTouchEnd({ nativeEvent: { pageX: 410, pageY: 30 } }); assert.equal(selected, 6);
+tree.props.onTouchStart({ nativeEvent: { pageX: 410, pageY: 30, locationX: 310 } }); tree.props.onTouchEnd({ nativeEvent: { pageX: 410, pageY: 30, locationX: 310 } }); assert.equal(selected, 6);
 selected = 2; tree.props.onTouchStart({ nativeEvent: { pageX: 180, pageY: 30 } }); tree.props.onTouchEnd({ nativeEvent: { pageX: 180, pageY: 130 } }); assert.equal(selected, 2, 'Finishing a vertical scroll does not inspect a different day');
 assert.ok(all(tree, n => n.type === 'Path').every(n => !/NaN|Infinity/.test(n.props.d)));
 fontScale = 2; tree = renderGraph(); assert.equal(tree.props.style.height, chartLayout(320, 2).height);
@@ -195,4 +302,84 @@ const NativeNumberFormat = Intl.NumberFormat;
 try { Intl.NumberFormat = undefined; tree = renderGraph(); assert.ok(all(tree, n => n.type === 'SvgText').some(n => [n.props.children].flat().join('').includes('e-')), 'Axis labels tolerate missing Intl.NumberFormat'); }
 finally { Intl.NumberFormat = NativeNumberFormat; }
 
-console.log('Analytics checks passed: historical math, seven-day rolling windows, mixed-unit gaps and zero/legacy values, monotone curves, target steps, exact calendar spacing, selectors, expandable details, day selection, themes, text scaling, horizontal/vertical gesture arbitration and accessibility actions.');
+for (const reduced of [false, true]) {
+  const eh = harness(), timings = [];
+  const motion = animationMock(eh.react, { reduced, runTiming: (value, settings, done) => { timings.push({ settings, done }); return value; } });
+  const { useAnalyticsEntrance, AnalyticsIntro } = load('src/components/analytics-entrance.tsx', {
+    react: eh.react, 'react-native': { ...native, useWindowDimensions: () => ({ height: 790 }) }, 'react-native-reanimated': motion,
+    'react-native-worklets': { scheduleOnRN: (fn, ...args) => fn(...args) }, './theme': theme,
+    '../i18n/context': { useTranslation: () => ({ t: createTranslator('en') }) },
+  });
+  const renderIntro = () => eh.render(() => useAnalyticsEntrance(72));
+  let entrance = renderIntro();
+  assert.equal(entrance.showing, !reduced);
+  entrance.root.current = { measureInWindow: complete => complete(0, 98) };
+  entrance.metric.current = { measureLayout: (_relative, set) => set(16, 104, 190, 84) };
+  entrance.onLayout({ nativeEvent: { layout: { width: 390, height: 660 } } });
+  entrance = renderIntro();
+  assert.equal(timings.length, 0, 'Movement waits for both destinations');
+  entrance.onFieldLayout('number', { nativeEvent: { layout: { x: 0, y: 0, width: 96, height: 60 } } });
+  entrance.onFieldLayout('sign', { nativeEvent: { layout: { x: 96, y: 23, width: 25, height: 32 } } });
+  entrance.onFieldLayout('caption', { nativeEvent: { layout: { x: 0, y: 64, width: 179, height: 20 } } });
+  entrance = renderIntro();
+  assert.equal(timings.length, reduced ? 0 : 1);
+  if (!reduced) {
+    assert.deepEqual(entrance.frames, {
+      number: { x: 16, y: 104, width: 96, height: 60 },
+      sign: { x: 112, y: 127, width: 25, height: 32 },
+      caption: { x: 16, y: 168, width: 179, height: 20 },
+    });
+    assert.equal(timings[0].settings.duration, 4500);
+    assert.equal(entrance.viewport.centerY, 297, 'The count centers within the window, including the toolbar above the page');
+    const elapsed = { value: 0 };
+    const renderOverlay = () => AnalyticsIntro({ elapsed, viewport: entrance.viewport, frames: entrance.frames, rate: 72, caption: '21 of 29 scheduled days' });
+    const fields = () => all(renderOverlay(), n => n.type === 'AnimatedView');
+    const transform = index => fields()[index].props.style.at(-1).transform;
+    const captionOpacity = () => fields()[2].props.style.at(-1).opacity;
+    const centerX = index => {
+      const slot = index === 0 ? entrance.frames.number : entrance.frames.sign;
+      return slot.x + slot.width / 2 + transform(index)[0].translateX;
+    };
+    const numberScale = transform(0)[2].scale;
+    assert.equal(numberScale, 2.15, 'The centered count is substantially larger');
+    assert.equal(transform(1)[2].scale, 1.38, 'The percent sign keeps its original, smaller scale');
+    const signY = entrance.frames.sign.y + entrance.frames.sign.height / 2 + transform(1)[1].translateY;
+    assert.ok(signY > entrance.viewport.centerY, 'The smaller sign sits by the digit baseline');
+    const visibleWidth = numberScale * 96 / 2;
+    const signWidth = transform(1)[2].scale * 25;
+    const visibleLeft = centerX(0);
+    const visibleRight = centerX(1) + signWidth / 2;
+    assert.ok(Math.abs((visibleLeft + visibleRight) / 2 - 195) < 1e-8, 'The single-digit count and sign are centered together');
+    assert.ok(Math.abs(visibleLeft + visibleWidth - (centerX(1) - signWidth / 2)) < 1e-8);
+    elapsed.value = 1000;
+    const center = transform(0);
+    for (const now of [1000, 1250, 1500]) {
+      elapsed.value = now;
+      assert.equal(captionOpacity(), 0, 'The final count stays alone for 500 ms');
+      assert.deepEqual(transform(0), center);
+    }
+    elapsed.value = 1800;
+    assert.ok(captionOpacity() > 0 && captionOpacity() < 1, 'The caption fades in before movement');
+    assert.deepEqual(transform(0), center);
+    elapsed.value = 2150;
+    assert.equal(captionOpacity(), 1);
+    assert.deepEqual(transform(0), center);
+    elapsed.value = 2151;
+    assert.ok(Math.abs(transform(0)[0].translateX - center[0].translateX) < 0.001, 'The settle starts without a sudden shift');
+    elapsed.value = 3325;
+    assert.equal(transform(0)[0].translateX, center[0].translateX / 2);
+    assert.ok(transform(1)[2].scale > 1 && transform(1)[2].scale < 1.38);
+    elapsed.value = 4500;
+    for (const index of [0, 1, 2]) assert.deepEqual(transform(index), [{ translateX: 0 }, { translateY: 0 }, { scale: 1 }]);
+    timings[0].done(true);
+    entrance = renderIntro();
+    assert.equal(entrance.showing, false);
+    for (const [now, expected] of [[0, 0], [999, 71], [1000, 72], [1499, 72], [4500, 72]]) {
+      elapsed.value = now;
+      const counter = all(renderOverlay(), n => n.type?.name === 'IntroNumber')[0];
+      assert.equal(counter.props.count.value, expected);
+    }
+  }
+}
+
+console.log('Analytics checks passed: Weekly Review, historical math, seven-day rolling windows, mixed-unit gaps and zero/legacy values, monotone curves, target steps, exact calendar spacing, selectors, expandable details, day selection, themes, text scaling, horizontal/vertical gesture arbitration and accessibility actions.');

@@ -45,27 +45,64 @@ export function plotSegments(points: (PlotPoint | null)[]): PlotPoint[][] {
 }
 const coordinate = (n: number) => Number(n.toFixed(3));
 
+export type PlotSpan = { start: PlotPoint; end: PlotPoint; control1: number; control2: number };
+
 // Monotone cubic interpolation. Limit tangents so the curve cannot overshoot
-// either neighbouring observation, including unevenly spaced points.
-export function linePath(points: PlotPoint[], smooth: boolean): string {
-  if (!points.length) return '';
-  const pair = (p: PlotPoint) => `${coordinate(p.x)} ${coordinate(p.y)}`;
-  let path = `M ${pair(points[0])}`;
-  if (!smooth) return path + points.slice(1).map(p => ` L ${pair(p)}`).join('');
+// neighbouring observations, even when their x coordinates are unevenly spaced.
+function plotSpans(points: PlotPoint[], smooth: boolean): PlotSpan[] {
   const slopes = points.slice(1).map((p, i) => (p.y - points[i].y) / (p.x - points[i].x));
   const tangents = points.map((_, i) => i === 0 ? slopes[0] ?? 0 : i === points.length - 1 ? slopes[i - 1] : (slopes[i - 1] + slopes[i]) / 2);
-  slopes.forEach((slope, i) => {
-    if (slope === 0) { tangents[i] = 0; tangents[i + 1] = 0; return; }
-    if (tangents[i] * slope < 0) tangents[i] = 0;
-    if (tangents[i + 1] * slope < 0) tangents[i + 1] = 0;
-    const length = Math.hypot(tangents[i] / slope, tangents[i + 1] / slope);
-    if (length > 3) { const scale = 3 / length; tangents[i] *= scale; tangents[i + 1] *= scale; }
-  });
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1], b = points[i], third = (b.x - a.x) / 3;
-    path += ` C ${pair({ x: a.x + third, y: a.y + tangents[i - 1] * third })} ${pair({ x: b.x - third, y: b.y - tangents[i] * third })} ${pair(b)}`;
+  if (smooth) {
+    slopes.forEach((slope, i) => {
+      if (slope === 0) { tangents[i] = 0; tangents[i + 1] = 0; return; }
+      if (tangents[i] * slope < 0) tangents[i] = 0;
+      if (tangents[i + 1] * slope < 0) tangents[i + 1] = 0;
+      const length = Math.hypot(tangents[i] / slope, tangents[i + 1] / slope);
+      if (length > 3) { const scale = 3 / length; tangents[i] *= scale; tangents[i + 1] *= scale; }
+    });
   }
-  return path;
+  return points.slice(1).map((end, i) => {
+    const start = points[i], third = (end.x - start.x) / 3;
+    return {
+      start, end,
+      control1: start.y + (smooth ? tangents[i] : slopes[i]) * third,
+      control2: end.y - (smooth ? tangents[i + 1] : slopes[i]) * third,
+    };
+  });
+}
+
+export function plotTrace(points: PlotPoint[], smooth: boolean) {
+  const spans = plotSpans(points, smooth);
+  const pair = (x: number, y: number) => `${coordinate(x)} ${coordinate(y)}`;
+  const path = points.length ? 'M ' + pair(points[0].x, points[0].y) + spans.map(({ start, end, control1, control2 }) => {
+    const third = (end.x - start.x) / 3;
+    return smooth
+      ? ` C ${pair(start.x + third, control1)} ${pair(end.x - third, control2)} ${pair(end.x, end.y)}`
+      : ` L ${pair(end.x, end.y)}`;
+  }).join('') : '';
+  return { path, spans };
+}
+
+export function linePath(points: PlotPoint[], smooth: boolean): string {
+  return plotTrace(points, smooth).path;
+}
+
+// The cubic's horizontal control points are at one and two thirds of the span,
+// so x advances linearly within it. A missing span keeps the moving dot hidden.
+export function traceYAt(spans: PlotSpan[], x: number): number | null {
+  'worklet';
+  let first = 0, last = spans.length - 1;
+  while (first <= last) {
+    const index = (first + last) >>> 1;
+    const { start, end, control1, control2 } = spans[index];
+    if (x < start.x) last = index - 1;
+    else if (x > end.x) first = index + 1;
+    else {
+      const t = (x - start.x) / (end.x - start.x), u = 1 - t;
+      return u * u * u * start.y + 3 * u * u * t * control1 + 3 * u * t * t * control2 + t * t * t * end.y;
+    }
+  }
+  return null;
 }
 
 export function targetPath(points: PlotPoint[]): string {

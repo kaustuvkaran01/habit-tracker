@@ -8,7 +8,7 @@ export type AppIconName = HabitSymbolName | 'search' | 'clock' | 'pulse' | 'work
   | 'chevron-left' | 'chevron-right' | 'chevron-down' | 'chevron-up'
   | 'view-grid' | 'view-list' | 'view-month' | 'grid' | 'bell' | 'palette' | 'language'
   | 'archive' | 'cloud' | 'list' | 'onboarding' | 'news' | 'send' | 'globe' | 'social'
-  | 'lock' | 'terms' | 'star' | 'hash' | 'sparkle' | 'repeat' | 'wallpaper' | 'flame' | 'calendar';
+  | 'lock' | 'terms' | 'star' | 'hash' | 'sparkle' | 'repeat' | 'wallpaper' | 'flame' | 'calendar' | 'drag-handle' | 'scene';
 
 // Rounded corners on the actual gear outline, with no background-coloured cutout.
 function roundedGearPath() {
@@ -29,6 +29,7 @@ function roundedGearPath() {
 const GEAR_PATH = roundedGearPath();
 
 function content(name: AppIconName): ReactNode {
+  if (name === 'drag-handle') return <Path d="M5 7h14M5 12h14M5 17h14" />;
   const habit = HABIT_ICONS.find((icon) => icon.id === name);
   if (habit && name.startsWith('habit-')) return <Path d={habit.path} />;
   switch (name) {
@@ -42,6 +43,7 @@ function content(name: AppIconName): ReactNode {
     case 'target': return <><Circle cx="12" cy="12" r="8.5" /><Circle cx="12" cy="12" r="4.6" /><Circle cx="12" cy="12" r="0.7" /></>;
     case 'gear': return <><Path d={GEAR_PATH} /><Circle cx="12" cy="12" r="3.2" /></>;
     case 'share': return <><Circle cx="5" cy="12" r="2.5" /><Circle cx="18" cy="5" r="2.5" /><Circle cx="18" cy="19" r="2.5" /><Path d="m7.2 10.8 8.6-4.6m-8.6 7 8.6 4.6" /></>;
+    case 'scene': return <Path d="m12 3 9 5v8l-9 5-9-5V8l9-5Zm0 10 9-5M3 8l9 5v8M7.5 5.5l9 5" />;
     case 'chart': return <><Path d="M4 20v-5m5 5v-8m5 8v-5m5 5v-9 M3.5 9.5l5-4 5 3 7-6m-5 0h5v5" /></>;
     case 'plus': return <Path d="M12 4v16M4 12h16" />;
     case 'minus': return <Path d="M5 12h14" />;

@@ -162,6 +162,6 @@ Next is R2/L02: dated configuration and daily entries, safe legacy migration, vi
 
 ## R2/L02 implementation record — 7 November 2026
 
-Numeric daily logging, explicit day states, effective-date configuration, correction records and recording context are implemented. Saved v1 history migrates to validated v2 storage while retaining the original recovery source. Add/Edit/day-entry submissions await save results and retain failed drafts; detail and Home expose save errors. Same-day timezone activation reschedules midnight. The [tracking record](L02-TRACKING.md) contains behaviour, local evidence and remaining physical-device acceptance.
+Numeric daily logging, explicit day states, effective-date configuration, correction records and recording context are implemented. Saved v1 history migrates to validated v2 storage. The later cleanup pass keeps the original through failure and retires it after verified replacement. Add/Edit/day-entry submissions await save results and retain failed drafts; detail and Home expose save errors. Same-day timezone activation reschedules midnight. The [tracking record](L02-TRACKING.md) contains behaviour, local evidence and remaining physical-device acceptance.
 
 This addresses the local implementations behind F01/F02/F03/F05. It does not close native durability verification, unknown-entitlement retention, demo reward origins, scaling measurements or production transactional sync. L18 remains unsigned.

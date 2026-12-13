@@ -1,31 +1,29 @@
 import { type HabitSnapshot } from './habit-archive';
 import { type Habit } from './habit-types';
-import { type WallpaperMilestone } from './habit-rewards';
+import { MAX_REWARD_CYCLE, type WallpaperMilestone } from './habit-rewards';
 
 export type AchievementEvent = { id: string; kind: 'wallpaper' | 'badge'; cycle: number; days: WallpaperMilestone; earnedOn: string; queuedAt: string };
 export type AchievementClaim = 'claimed' | 'missing' | 'failed';
 export type AchievementDelivery = { version: 1; pending: AchievementEvent[]; handled: string[] };
 export type Achievement = { habit: Pick<Habit, 'id' | 'name' | 'color' | 'icon' | 'emoji' | 'rewards'>; event: AchievementEvent };
 export const achievementId = (habitId: string, kind: AchievementEvent['kind'], cycle: number, days: number) => JSON.stringify([habitId, kind, cycle, days]);
-export const isDemoHabit = (habit: Habit) => habit.demo === true || (!habit.createdOn && (habit.id === 'habit-2' || habit.id === 'workout'));
 const deliveryFor = (habit: Habit): AchievementDelivery => habit.rewards?.delivery ?? { version: 1, pending: [], handled: [] };
 
 // Trigger only from explicit daily recording actions. Hydration, migrated rule
-// changes, opening a collection and demo fixtures cannot produce these events.
+// changes and opening a collection cannot produce these events.
 export function enqueueAchievements(before: HabitSnapshot, after: HabitSnapshot, queuedAt: string): HabitSnapshot {
   let changed = false;
   const habits = after.habits.map(habit => {
     const old = before.habits.find(item => item.id === habit.id);
-    if (!old || habit.archived || isDemoHabit(habit) || !habit.rewards) return habit;
+    if (!old || habit.archived || !habit.rewards) return habit;
     const delivery = deliveryFor(habit), existing = new Set([...delivery.handled, ...delivery.pending.map(event => event.id)]);
     const additions: AchievementEvent[] = [];
-    // One wallpaper reveal per habit/milestone across all reward cycles. Each
-    // newly earned cycle badge is distinct and receives its own reveal.
-    const seenMilestones = new Set(old.rewards?.wallpapers.map(item => item.days));
+    // Every newly earned habit/cycle/milestone has an independent reveal.
+    const previousWallpapers = new Set(old.rewards?.wallpapers.map(item =>
+      achievementId(habit.id, 'wallpaper', item.cycle, item.days)));
     for (const reward of habit.rewards.wallpapers) {
-      if (seenMilestones.has(reward.days)) continue;
-      seenMilestones.add(reward.days);
       const id = achievementId(habit.id, 'wallpaper', reward.cycle, reward.days);
+      if (previousWallpapers.has(id)) continue;
       if (!existing.has(id)) { existing.add(id); additions.push({ ...reward, id, kind: 'wallpaper', queuedAt }); }
     }
     for (const badge of habit.rewards.badges) {
@@ -41,13 +39,13 @@ export function enqueueAchievements(before: HabitSnapshot, after: HabitSnapshot,
 }
 
 export function pendingAchievements(snapshot: HabitSnapshot): Achievement[] {
-  return snapshot.habits.filter(habit => !habit.archived && !isDemoHabit(habit)).flatMap(habit => {
+  return snapshot.habits.filter(habit => !habit.archived).flatMap(habit => {
     const { id, name, color, icon, emoji, rewards } = habit;
-    return deliveryFor(habit).pending.map(event => ({ habit: { id, name, color, icon, ...(emoji ? { emoji } : {}), rewards }, event }));
+    return deliveryFor(habit).pending.filter(event => event.cycle <= MAX_REWARD_CYCLE).map(event => ({ habit: { id, name, color, icon, ...(emoji ? { emoji } : {}), rewards }, event }));
   }).sort((a, b) => a.event.queuedAt.localeCompare(b.event.queuedAt) || a.event.cycle - b.event.cycle || a.event.days - b.event.days || (a.event.kind === b.event.kind ? 0 : a.event.kind === 'badge' ? 1 : -1));
 }
 
-// Persist before displaying. Consumed identities survive relaunch and correction.
+// Acknowledge after the reveal lays out. Identities survive relaunch and correction.
 // With no id, explicitly dismiss every pending celebration in the snapshot.
 export function acknowledgeAchievements(snapshot: HabitSnapshot, id?: string): HabitSnapshot {
   let changed = false;

@@ -5,9 +5,10 @@ import { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, type NativeScrollEvent, type NativeSyntheticEvent, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import Pressable from '../components/haptic-pressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { FiveDayChecklist, HabitCards, MonthlyHabits } from '../components/habit-views';
-import { habitViews, Toolbar, ViewIcon } from '../components/habit-ui';
-import { canCheckIn, dateFromKey, dateKey, shiftMonth } from '../data/habit-calendar';
+import { GestureDetector, useNativeGesture } from 'react-native-gesture-handler';
+import { HabitCards } from '../components/habit-views';
+import { Toolbar } from '../components/habit-ui';
+import { canCheckIn, canEditEntry, dateFromKey, dateKey } from '../data/habit-calendar';
 import { type HabitDraft } from '../data/habit-draft';
 import HabitDetailScreen from './habit-detail-screen';
 import HabitFormScreen from './habit-form-screen';
@@ -15,6 +16,7 @@ import RightDrawer from '../components/right-drawer';
 import SettingsScreen from './settings-screen';
 import ProScreen from './pro-screen';
 import ChartsScreen from './charts-screen';
+import StreakScenesScreen from './streak-scenes-screen';
 import WallpapersScreen from './wallpapers-screen';
 import useHabitStore from '../hooks/use-habit-store';
 import useToday from '../hooks/use-today';
@@ -38,6 +40,15 @@ import { ReminderProvider } from '../components/reminders';
 import ReminderStatus from '../components/reminder-status';
 import BackupScreen from './backup-screen';
 import { useLocalReset } from '../components/local-reset';
+import { useAppPrivacyCovered } from '../components/app-privacy';
+import useWidgetLinks from '../hooks/use-widget-links';
+import useHabitWidget from '../hooks/use-habit-widget';
+
+const habitViews = [
+  { id: 'grid', icon: 'view-grid', label: 'Habits' },
+  { id: 'streaks', icon: 'scene', label: 'Streaks' },
+  { id: 'analytics', icon: 'chart', label: 'Analytics' },
+] as const;
 
 const VIEW_BUTTON_SIZE = control.regular;
 const VIEW_BUTTON_GAP = space.compact;
@@ -45,7 +56,7 @@ const VIEW_BUTTON_GAP = space.compact;
 export default function HomeScreen() {
   const { t } = useTranslation();
   const styles = useStyles();
-  const { colors, mode, prepareForErase: prepareThemeErase } = useTheme();
+  const { colors, mode, choice, prepareForErase: prepareThemeErase } = useTheme();
   const reset = useLocalReset();
   const today = useToday();
   const access = useProAccess(), upgrade = useProUpgrade();
@@ -54,12 +65,14 @@ export default function HomeScreen() {
   const [onlyIncomplete, setOnlyIncomplete] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const { habits, retainedCollections, freeHabitIds, persistedSnapshot, actions, importBackup, prepareForErase: prepareHabitErase, claimAchievement, dismissAchievements, hydrated, saving, storageError, retryStorage } = useHabitStore(today, access);
+  const { habits, retainedCollections, freeHabitIds, persistedSnapshot, actions, importBackup, prepareForErase: prepareHabitErase, claimAchievement, hydrated, saving, storageError, retryStorage } = useHabitStore(today, access);
+  const widget = useHabitWidget(persistedSnapshot, access, today, hydrated && storageError !== 'load', choice === 'System' ? null : mode === 'dark');
   const snapshot = { habits, retainedCollections, freeHabitIds };
   const firstUse = useFirstUse(hydrated, habits.length > 0 || retainedCollections.length > 0);
   const [recoveryOpen, setRecoveryOpen] = useState(false), [recoveryBusy, setRecoveryBusy] = useState(false);
   const backupTools = { snapshot: persistedSnapshot, canExport: hydrated && !saving && !storageError, onRestore: importBackup,
     async onErase() {
+      widget.prepareForErase();
       await Promise.allSettled([prepareHabitErase(), preparePreferencesErase(), prepareThemeErase(), prepareHapticsForErase()]);
       await reset.erase();
     } };
@@ -68,30 +81,35 @@ export default function HomeScreen() {
   const [entryTarget, setEntryTarget] = useState<{ id: string; day: string; session: number } | null>(null);
   const [entryOpen, setEntryOpen] = useState(false);
   const [entryPresented, setEntryPresented] = useState(false);
+  const [habitPickerPresented, setHabitPickerPresented] = useState(false);
   const [nativeSheetPresented, setNativeSheetPresented] = useState(false);
   const [detailBusy, setDetailBusy] = useState(false);
   const entrySession = useRef(0);
   function openEntry(id: string, day: string) {
+    const habit = habits.find(item => item.id === id && !item.archived);
+    if (!habit || !canEditEntry(habit, day, today)) return;
     if (!loggingHabitIds(snapshot, access).includes(id)) { upgrade.explain('active-habits'); return; }
     setEntryPresented(true); feedback('selection'); setEntryTarget({ id, day, session: ++entrySession.current }); setEntryOpen(true);
   }
   const entryHabit = habits.find(habit => habit.id === entryTarget?.id);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [showScene, setShowScene] = useState(false);
   const [selectedHabitId, setSelectedHabitId] = useState<string | null>(null);
   const [habitDetailOpen, setHabitDetailOpen] = useState(false);
   const [notificationMonth, setNotificationMonth] = useState<Date | null>(null);
-  const [month, setMonth] = useState(() => shiftMonth(today, 0));
   const [addingHabit, setAddingHabit] = useState(false);
   const [formBusy, setFormBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialPage, setSettingsInitialPage] = useState<'archived' | null>(null);
-  const [chartsOpen, setChartsOpen] = useState(false);
   const [proOpen, setProOpen] = useState(false);
   const [wallpapersOpen, setWallpapersOpen] = useState(false);
   const pendingSettingsScreen = useRef<'pro' | 'wallpapers' | null>(null);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const dockBottom = Math.max(48, insets.bottom + 14);
+  const dockHeight = VIEW_BUTTON_SIZE + 2 * space.compact + 2;
   const pager = useRef<ComponentRef<typeof ScrollView>>(null);
+  const pagerGesture = useNativeGesture();
   const scrollX = useRef(new Animated.Value(0)).current;
   const trackScroll = useMemo(() => Animated.event(
     [{ nativeEvent: { contentOffset: { x: scrollX } } }],
@@ -103,33 +121,24 @@ export default function HomeScreen() {
     [habits, today, p.showCategoryFilter, p.showSearch, p.showCompletedFilter, p.completedHabits, category, onlyIncomplete, searchOpen, query]);
   const loggingIds = loggingHabitIds(snapshot, access);
   const excessHabits = !hasProAccess(access) && active.length > FREE_HABIT_LIMIT;
-  const sheetOpen = addingHabit || settingsOpen || chartsOpen || proOpen || wallpapersOpen || choosingHabits;
-  const presentationReady = homePresentationReady({ sheetOpen, sheetPresented: nativeSheetPresented, entryPresented, detailBusy,
+  const sheetOpen = addingHabit || settingsOpen || proOpen || wallpapersOpen || choosingHabits;
+  const presentationReady = homePresentationReady({ sheetOpen, sheetPresented: nativeSheetPresented, entryPresented: entryPresented || habitPickerPresented, detailBusy,
     upgradeOpen: upgrade.open, habitDetailOpen, selectedHabitId });
+  const privacyCovered = useAppPrivacyCovered();
+  const widgetLinkPending = useWidgetLinks(hydrated && firstUse.status === 'ready' && presentationReady && !privacyCovered, target => {
+    if (target.screen === 'home') { closeHabit(); selectView(0); return; }
+    const habit = habits.find(item => item.id === target.habitId && !item.archived && !item.demo);
+    if (!habit) { Alert.alert(t('Home Screen Widgets'), t('This habit is no longer available.')); return; }
+    setNotificationMonth(today); setSelectedHabitId(habit.id); setHabitDetailOpen(true);
+  });
   useEffect(() => { if (Platform.OS !== 'ios' && !sheetOpen) setNativeSheetPresented(false); }, [sheetOpen]);
-  const previousHabits = useRef(habits);
-  const pendingCompletion = useRef<{ id: string; key: string } | null>(null);
-
-  useEffect(() => {
-    if (saving || storageError) return;
-    const previous = previousHabits.current;
-    previousHabits.current = habits;
-    const intent = pendingCompletion.current;
-    pendingCompletion.current = null;
-    if (!intent) return;
-    const before = previous.find((habit) => habit.id === intent.id);
-    const after = habits.find((habit) => habit.id === intent.id);
-    if (!before || !after) return;
-    const kind = completionFeedbackFor(before, after, intent.key);
-    if (kind) feedback(kind);
-  }, [habits, saving, storageError]);
-
   useEffect(() => {
     pager.current?.scrollTo({ x: currentIndex.current * width, animated: false });
     scrollX.setValue(currentIndex.current * width);
   }, [width, scrollX]);
 
   function selectView(index: number) {
+    setShowScene(false);
     currentIndex.current = index;
     setSelectedIndex(index);
     pager.current?.scrollTo({ x: index * width, animated: true });
@@ -137,6 +146,7 @@ export default function HomeScreen() {
 
   function finishSwipe(event: NativeSyntheticEvent<NativeScrollEvent>) {
     const index = Math.max(0, Math.min(habitViews.length - 1, Math.round(event.nativeEvent.contentOffset.x / width)));
+    setShowScene(false);
     currentIndex.current = index;
     setSelectedIndex(index);
   }
@@ -151,10 +161,13 @@ export default function HomeScreen() {
     if (progress.configuration.tracking.kind !== 'yes-no') {
       if (progress.configuration.habitType === 'quit' || progress.configuration.tracking.onTap === 'enter-total' || progress.complete
         || progress.record?.value.kind === 'legacy-complete' || key !== dateKey(today)) { openEntry(id, key); return; }
-      pendingCompletion.current = { id, key };
-      feedback('press');
-      void actions.increment(id, key);
-    } else { pendingCompletion.current = { id, key }; void actions.toggleCheckIn(id, key); }
+      void actions.increment(id, key, (before, after) => feedback(completionFeedbackFor(before, after, key) ?? 'press'));
+    } else {
+      void actions.toggleCheckIn(id, key, (before, after) => {
+        const kind = completionFeedbackFor(before, after, key);
+        if (kind) feedback(kind);
+      });
+    }
   }
 
   function openHabit(id: string) {
@@ -171,7 +184,6 @@ export default function HomeScreen() {
   async function saveNewHabit(draft: HabitDraft) {
     if (!canAddHabits(snapshot, 1, access)) { upgrade.explain('active-habits'); return false; }
     if (!(await actions.createHabit(draft))) return false;
-    setMonth(shiftMonth(today, 0));
     feedback('success');
     return true;
   }
@@ -253,22 +265,22 @@ export default function HomeScreen() {
   const entryEditor = entryTarget && entryHabit ? <HabitEntryDrawer key={`${entryTarget.id}:${entryTarget.day}:${entryTarget.session}`} visible={entryOpen} habit={entryHabit} day={entryTarget.day} today={today}
     onClose={() => setEntryOpen(false)} onDismiss={() => setEntryPresented(false)} onSave={(value, note) => actions.recordDay(entryTarget.id, entryTarget.day, value, note)} onRetry={retryStorage} /> : null;
   return <ReminderProvider snapshot={persistedSnapshot} ready={hydrated && !saving && !storageError}
-    navigationReady={presentationReady}
+    navigationReady={presentationReady && !widgetLinkPending}
     onTarget={target => {
       if (target.kind === 'daily') { closeHabit(); selectView(0); return; }
       const habit = habits.find(item => item.id === target.habitId && !item.archived);
       if (!habit) { Alert.alert(t('Reminder'), t('This habit is no longer available.')); return; }
       setNotificationMonth(dateFromKey(target.day)); setSelectedHabitId(habit.id); setHabitDetailOpen(true);
-    }}><AchievementHost habits={habits} eligible={hydrated && presentationReady}
-      saving={saving} storageError={storageError} onClaim={claimAchievement} onDismissAll={dismissAchievements} onRetry={retryStorage} onSelectWallpaper={actions.selectWallpaper}>
-      {achievements => <View style={styles.screen}>
+    }}><AchievementHost habits={habits} eligible={hydrated && presentationReady && !widgetLinkPending}
+      saving={saving} storageError={storageError} onClaim={claimAchievement} onRetry={retryStorage} onSelectWallpaper={actions.selectWallpaper}>
+      {(achievements, dismissAchievement) => <View style={styles.screen}>
     <View style={[styles.header, { paddingTop: insets.top + space.md, paddingLeft: insets.left + layout.inset, paddingRight: insets.right + layout.inset }]}>
       <View style={styles.headerContent}>
-        <Toolbar onCharts={() => setChartsOpen(true)} onAdd={addHabit} onSettings={() => { setSettingsInitialPage(null); setSettingsOpen(true); }} onPro={() => setProOpen(true)} onWallpapers={() => setWallpapersOpen(true)} />
+        <Toolbar onAdd={addHabit} onSettings={() => { setSettingsInitialPage(null); setSettingsOpen(true); }} onPro={() => setProOpen(true)} onWallpapers={() => setWallpapersOpen(true)} />
         <ReminderStatus onlyProblems />
         {excessHabits && <View style={styles.archiveBanner}><Text style={styles.archiveMessage}>{t('Four habits can be logged on Free. Your other habits stay saved.')}</Text>
           <Pressable accessibilityRole="button" onPress={() => { setSelectionSession(value => value + 1); setChoosingHabits(true); }} style={styles.restoreButton}><Text style={styles.restoreText}>{t('Choose habits')}</Text></Pressable></View>}
-        {(p.showCompletedFilter || p.showSearch || (p.showCategoryFilter && categories.length > 0)) && <View style={styles.filters}>
+        {selectedIndex === 0 && (p.showCompletedFilter || p.showSearch || (p.showCategoryFilter && categories.length > 0)) && <View style={styles.filters}>
           {p.showCompletedFilter && <Pressable accessibilityRole="checkbox" accessibilityLabel={t("Show only incomplete habits")} accessibilityState={{ checked: onlyIncomplete }}
             onPress={() => setOnlyIncomplete(!onlyIncomplete)} style={[styles.filter, onlyIncomplete && styles.activeFilter]}>
             <AppIcon name="check" size={15} /><Text style={styles.filterText}>{onlyIncomplete ? t('Remaining') : t('All habits')}</Text>
@@ -282,25 +294,30 @@ export default function HomeScreen() {
           {p.showSearch && <Pressable accessibilityRole="button" accessibilityLabel={searchOpen ? t('Close habit search') : t('Search habits')}
             onPress={() => { setSearchOpen(!searchOpen); setQuery(''); }} style={styles.filter}><AppIcon name={searchOpen ? 'close' : 'search'} size={18} /></Pressable>}
         </View>}
-        {p.showSearch && searchOpen && <TextInput autoFocus keyboardAppearance={mode} accessibilityLabel={t("Search habits")} value={query} onChangeText={setQuery}
+        {selectedIndex === 0 && p.showSearch && searchOpen && <TextInput autoFocus keyboardAppearance={mode} accessibilityLabel={t("Search habits")} value={query} onChangeText={setQuery}
           placeholder={t("Search habits")} placeholderTextColor={colors.muted} style={styles.searchInput} />}
         {storageError === 'save' && <View style={styles.archiveBanner}><Text accessibilityRole="alert" style={styles.archiveMessage}>{t("Changes haven’t saved yet.")}</Text><Pressable accessibilityRole="button" onPress={retryStorage} style={styles.restoreButton}><Text style={styles.restoreText}>{t("Retry saving")}</Text></Pressable></View>}
         {archivedCount > 0 && <View style={styles.archiveBanner}><Text style={styles.archiveMessage}>{t('{count} habits archived', { count: archivedCount })}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={t("Restore archived habits")} onPress={restoreArchived} style={styles.restoreButton}><Text style={styles.restoreText}>{archivedCount === 1 ? t('Undo') : t('Restore all')}</Text></Pressable>
         </View>}
-        {active.length > 0 && !hasRecordedProgress(habits) && <View style={styles.firstLog}>
+        {selectedIndex === 0 && active.length > 0 && !hasRecordedProgress(habits) && <View style={styles.firstLog}>
           <Text style={styles.firstLogTitle}>{t('Your first check-in')}</Text>
           <Text style={styles.loadingHint}>{t('On a scheduled day, tap a completion button to log progress. Open a habit and hold a calendar day to edit an entry or add a note.')}</Text>
         </View>}
       </View>
     </View>
-    <Animated.ScrollView ref={pager} scrollEnabled={p.swipeViews} horizontal pagingEnabled directionalLockEnabled nestedScrollEnabled
-      showsHorizontalScrollIndicator={false} onScrollBeginDrag={() => feedback('selection')} onMomentumScrollEnd={finishSwipe}
+    <GestureDetector gesture={pagerGesture}><Animated.ScrollView ref={pager} scrollEnabled={p.swipeViews} horizontal pagingEnabled directionalLockEnabled nestedScrollEnabled
+      showsHorizontalScrollIndicator={false}
+      onScrollBeginDrag={() => { setShowScene(true); feedback('selection'); }}
+      onScrollEndDrag={({ nativeEvent }) => {
+        if (Math.abs(nativeEvent.contentOffset.x - currentIndex.current * width) < 1 && !nativeEvent.velocity?.x) setShowScene(false);
+      }}
+      onMomentumScrollEnd={finishSwipe}
       onScroll={trackScroll} scrollEventThrottle={16}
       contentInsetAdjustmentBehavior="never" style={styles.screen} contentContainerStyle={styles.pagerContent}>
       {habitViews.map(({ id }, index) => <View key={id} style={{ width }}
         accessibilityElementsHidden={selectedIndex !== index} importantForAccessibility={selectedIndex === index ? 'auto' : 'no-hide-descendants'}>
-        <ScrollView style={styles.screen} nestedScrollEnabled directionalLockEnabled contentInsetAdjustmentBehavior="never" indicatorStyle={mode === 'dark' ? 'white' : 'black'}
+        {id === 'grid' && <ScrollView style={styles.screen} nestedScrollEnabled directionalLockEnabled contentInsetAdjustmentBehavior="never" indicatorStyle={mode === 'dark' ? 'white' : 'black'}
           contentContainerStyle={[styles.scrollContent, { paddingLeft: insets.left + layout.inset, paddingRight: insets.right + layout.inset }]}>
           <View style={styles.content}>
             {emptyState && <View style={styles.emptyState}>
@@ -310,14 +327,16 @@ export default function HomeScreen() {
               <PrimaryButton onPress={emptyState === 'first' ? addHabit : emptyState === 'archived' ? openArchived : clearFilters}>{emptyState === 'first' ? t('Add a habit') : emptyState === 'archived' ? t('Archived Habits') : emptyState === 'complete' ? t('Show all habits') : t('Clear filters')}</PrimaryButton>
               {emptyState === 'archived' && <Pressable accessibilityRole="button" onPress={addHabit} style={styles.restoreButton}><Text style={styles.restoreText}>{t('Add a habit')}</Text></Pressable>}
             </View>}
-            {id === 'grid' && <HabitCards habits={activeHabits} onReorder={reorderHabit} today={today} onOpen={openHabit} onToggle={toggleCheckIn} />}
-            {id === 'list' && <FiveDayChecklist habits={activeHabits} onReorder={reorderHabit} today={today} onOpen={openHabit} onToggle={toggleCheckIn} />}
-            {id === 'month' && <MonthlyHabits habits={activeHabits} onReorder={reorderHabit} today={today} month={month} onMonthChange={setMonth} onOpen={openHabit} onToggle={toggleCheckIn} />}
+            <HabitCards habits={activeHabits} onReorder={reorderHabit} today={today} onOpen={openHabit} onToggle={toggleCheckIn} />
           </View>
-        </ScrollView>
+        </ScrollView>}
+        {id === 'streaks' && <StreakScenesScreen habits={active} today={today} active={selectedIndex === index || showScene} pager={pagerGesture} bottomInset={p.showViewBar ? dockBottom + VIEW_BUTTON_SIZE + space.compact * 2 + space.sm : insets.bottom + space.sm}
+          onPickerPresentationChange={setHabitPickerPresented} />}
+        {id === 'analytics' && selectedIndex === index && <ChartsScreen habits={habits} today={today} weekStartsOn={p.weekStartsOn} pager={pagerGesture}
+          bottomInset={p.showViewBar ? dockHeight + 2 * dockBottom : insets.bottom + layout.section} onUpgrade={() => upgrade.explain('analytics')} />}
       </View>)}
-    </Animated.ScrollView>
-    {p.showViewBar && <View pointerEvents="box-none" style={[styles.viewSwitcherDock, { bottom: Math.max(48, insets.bottom + 14) }]}>
+    </Animated.ScrollView></GestureDetector>
+    {p.showViewBar && <View pointerEvents="box-none" style={[styles.viewSwitcherDock, { bottom: dockBottom }]}>
       <View accessibilityRole="tablist" accessibilityLabel={t("Habit views")} style={styles.viewSwitcher}>
         <Animated.View accessible={false} pointerEvents="none" style={[styles.viewSelection, {
           transform: [{ translateX: scrollX.interpolate({
@@ -326,10 +345,10 @@ export default function HomeScreen() {
             extrapolate: 'clamp',
           }) }],
         }]} />
-        {habitViews.map(({ id, label }, index) => <Pressable key={id} accessibilityRole="tab" accessibilityLabel={t("{value0} view", { value0: t(label) })}
+        {habitViews.map(({ id, label, icon }, index) => <Pressable key={id} accessibilityRole="tab" accessibilityLabel={t(label)}
           accessibilityState={{ selected: selectedIndex === index }} onPress={() => selectView(index)}
           style={({ pressed }) => [styles.viewButton, pressed && styles.pressed]}>
-          <ViewIcon view={id} />
+          <AppIcon name={icon} />
         </Pressable>)}
       </View>
     </View>}
@@ -346,11 +365,7 @@ export default function HomeScreen() {
       saveError={storageError === 'save'} saving={saving} onRetrySave={retryStorage}
       onClose={() => setSettingsOpen(false)} onShow={() => setNativeSheetPresented(true)} onDismiss={finishSettingsDismissal} onOpenPro={openProFromSettings} onOpenWallpapers={openWallpapersFromSettings}
       onRestore={actions.restoreHabit}
-      onMove={actions.moveHabit} />
-    <Modal visible={chartsOpen} onShow={() => setNativeSheetPresented(true)} onDismiss={() => setNativeSheetPresented(false)} animationType="slide" presentationStyle="pageSheet" backdropColor={colors.background}
-      allowSwipeDismissal onRequestClose={() => setChartsOpen(false)}>
-      <ChartsScreen habits={habits} today={today} onClose={() => setChartsOpen(false)} />
-    </Modal>
+      onMove={actions.moveHabit} onMoveTo={actions.moveHabitTo} />
     <Modal visible={proOpen} onShow={() => setNativeSheetPresented(true)} onDismiss={() => setNativeSheetPresented(false)} animationType="slide" presentationStyle="pageSheet" backdropColor={colors.background}
       allowSwipeDismissal onRequestClose={() => setProOpen(false)}>
       <ProScreen onClose={() => setProOpen(false)} />
@@ -365,9 +380,10 @@ export default function HomeScreen() {
       allowSwipeDismissal onRequestClose={() => setChoosingHabits(false)}>
       <FreeHabitsScreen key={selectionSession} habits={habits} selected={loggingIds} onSave={actions.chooseFreeHabits} onClose={() => setChoosingHabits(false)} />
     </Modal>
-    <RightDrawer visible={habitDetailOpen && selectedHabit !== undefined} onRequestClose={closeHabit}
+    <RightDrawer visible={habitDetailOpen && selectedHabit !== undefined} onRequestClose={dismissAchievement ?? closeHabit}
+      dismissDisabled={dismissAchievement !== null}
       onDismiss={() => { if (!habitDetailOpen) { setSelectedHabitId(null); setDetailBusy(false); } }}>
-      {selectedHabit && <HabitDetailScreen key={`${selectedHabit.id}:${notificationMonth?.getTime() ?? ''}`} habit={selectedHabit} today={today} initialMonth={notificationMonth ?? (selectedIndex === 2 ? month : today)} onBack={closeHabit}
+      {selectedHabit && <HabitDetailScreen key={`${selectedHabit.id}:${notificationMonth?.getTime() ?? ''}`} habit={selectedHabit} today={today} initialMonth={notificationMonth ?? today} onBack={closeHabit}
         readOnly={!loggingIds.includes(selectedHabit.id)}
         onToggle={(key) => toggleCheckIn(selectedHabit.id, key)} onEditEntry={(key) => openEntry(selectedHabit.id, key)} saveError={storageError === 'save'} saving={saving} onRetrySave={retryStorage}
         onModalBusyChange={setDetailBusy} onUpdate={(draft) => saveHabitChanges(selectedHabit.id, draft)} onArchive={() => deleteHabit(selectedHabit.id)} />}

@@ -84,20 +84,21 @@ async function check() {
 
   // Root recovery is checked before mounting any data owners; reset remounts them.
   const rh = harness(), erasedStorage = new Map([[HABIT_STORAGE_KEY,'private'],['foreign','keep']]);
-  let reminderCleanup = 0, fileCleanup = 0, hapticResets = 0;
+  let reminderCleanup = 0, fileCleanup = 0, widgetCleanup = 0, hapticResets = 0;
   const previousFrame = global.requestAnimationFrame; global.requestAnimationFrame = fn => fn();
   try {
     const Boundary = load('src/components/local-reset.tsx', {
       react: { ...rh.react, createContext: () => ({ Provider: 'Provider' }) }, 'react-native': { ...native, ActivityIndicator: 'Spinner', Pressable: 'Pressable' },
       '@react-native-async-storage/async-storage': { getItem: async key => erasedStorage.get(key) ?? null, setItem: async (key, value) => erasedStorage.set(key, value), getAllKeys: async () => [...erasedStorage.keys()], removeItem: async key => erasedStorage.delete(key) },
       '../services/reminder-notifications': { clearOwnedReminders: async () => { reminderCleanup++; } }, '../services/backup-files': { clearBackupFiles: async () => { fileCleanup++; } },
+      '../services/habit-widget': { clearWidgetData: async () => { widgetCleanup++; } },
       '../utils/feedback': { resetHapticsAfterErase: () => { hapticResets++; } },
     }).LocalResetBoundary;
     let root = rh.render(() => Boundary({ children: 'App' })); assert.notEqual(root.type, 'Provider'); await tick(); root = rh.render(() => Boundary({ children: 'App' }));
     assert.equal(root.type, 'Provider'); const epoch = root.key;
     const wiping = root.props.value.erase(); root = rh.render(() => Boundary({ children: 'App' })); assert.notEqual(root.type, 'Provider'); await wiping;
     root = rh.render(() => Boundary({ children: 'App' })); assert.equal(root.type, 'Provider'); assert.notEqual(root.key, epoch);
-    assert.deepEqual([...erasedStorage], [['foreign','keep']]); assert.equal(reminderCleanup, 1); assert.equal(fileCleanup, 1); assert.equal(hapticResets, 2);
+    assert.deepEqual([...erasedStorage], [['foreign','keep']]); assert.equal(reminderCleanup, 1); assert.equal(fileCleanup, 2, 'Clean abandoned backup copies at startup and on erase'); assert.equal(widgetCleanup, 1); assert.equal(hapticResets, 2);
   } finally { global.requestAnimationFrame = previousFrame; }
   console.log('Backup UI/file checks passed: asynchronous export, picker cancellation, actual file sizes, temporary-file scope, validated preview, explicit restore, retained failure state, typed erasure and root recovery/remount. Real Files/share-sheet round-trip remains a device check.');
 }

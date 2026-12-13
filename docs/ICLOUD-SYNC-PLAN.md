@@ -2,6 +2,16 @@
 
 Planned 7 November 2026. Implementation has not started.
 
+## Backend decision · 8 December 2026
+
+The installed app already saves habit definitions, check-ins, notes, archives and rewards offline. Keep local persistence and file export for everyone. Device replacement or automatic cross-device recovery needs a separate sync layer.
+
+1. For Apple-only sync, use the user’s private CloudKit database and keep sync opt-in. Continue to support the app without a separate account. Keep synced habit records distinct from per-device notification jobs, transient files and widget projections.
+2. Put a transactional store and a durable outbound queue behind the existing habit-store interface before enabling sync. Migrate and read-check existing histories first. Assign stable IDs to changes and deletions so retries, offline edits and app updates cannot resurrect old entries or duplicate rewards.
+3. Before release, verify same-account iPhone/iPad convergence through offline edits and conflicts, a reinstall, an iCloud account change, deletion and interrupted uploads. Keep new sync data visible in export and erasure flows. Leave purchases to L19.
+4. Revisit a hosted account backend when Android-to-iOS sync, web access or shared habits becomes a release requirement. Those features need authenticated account ownership, a server-side authorization model and deletion/recovery across platforms.
+
+
 ## Outcome and boundaries
 
 Keep the same habits, progress, notes and earned collections on a person's iPhone and iPad using their existing iCloud account. Keep local logging usable offline. Make automatic sync a Pro capability, with backup/export and restoration available in Free.

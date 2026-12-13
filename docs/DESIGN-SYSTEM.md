@@ -35,6 +35,8 @@ The collection's habit picker uses the same compact role. This does not apply a 
 
 ## Dense choices and quantitative marks
 
+Settings → Reorder Habits uses full-width rows with a 44-point decorative grip area and a 20-point rounded-line handle. Hold anywhere on the row to drag vertically; no arrow buttons remain. Preserve the native row touch area, readable habit name and icon. Announce position and expose screen-reader move actions at valid list bounds. Keep Home's existing two-dimensional card dragging independent of this dedicated list.
+
 `HabitColorPalette` is shared by Add/Edit and Share. `choiceGrid` calculates columns from the measured container. Targets remain at least 44 points, swatches stop growing at 56 and the seven-column palette has a maximum width. Narrow screens use more rows. Selection, busy/disabled states, colour names and haptics remain connected.
 
 Do not apply generic target sizing to quantitative geometry such as history cells, calendar columns, checklist squares, progress rings or wallpaper artwork. Keep their equal/aspect-ratio dimensions and their containing target where applicable. In particular, the tablet checklist retains its explicit 28 × 28 rounded squares and separate row touch area. Native switches retain platform sizing. The colour grid and dense date grids are distinct layout roles.

@@ -153,7 +153,7 @@ async function check() {
   const Form = load('src/screens/habit-form-screen.tsx', { react: fh.react,
     '../components/private-modal': 'Modal',
     'react-native': { ...native, KeyboardAvoidingView: 'KeyboardAvoidingView', Modal: 'Modal', ScrollView: 'ScrollView', Platform: { OS: 'ios' }, Keyboard: { dismiss() {} }, useWindowDimensions: () => ({ fontScale: 1 }) },
-    '../components/haptic-pressable': 'Pressable', '../components/habit-color-palette': 'Palette', '../components/app-icon': 'AppIcon', '../components/right-drawer': 'RightDrawer', './habit-icon-screen': 'IconScreen',
+    '../components/haptic-pressable': 'Pressable', '../components/habit-color-palette': 'Palette', '../components/app-icon': 'AppIcon', '../components/right-drawer': 'RightDrawer', './habit-scene-screen': 'HabitSceneScreen', './habit-icon-screen': 'IconScreen',
     '../components/habit-ui': { HabitIcon: 'HabitIcon', Checkmark: 'Checkmark', Chevron: 'Chevron', RoundButton: 'RoundButton' },
     '../components/reminder-status': 'ReminderStatus', '../components/reminders': { useReminders: () => ({ permission: 'undetermined', requestPermission: async () => { permissionPrompts++; return allowed; } }) },
     '../components/pro-upgrade': { useProUpgrade: () => ({ request: () => false, sheet: null }) },

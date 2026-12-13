@@ -11,6 +11,8 @@ import { CATEGORIES, draftError, draftFromHabit, draftReminderTimes, emptyDraft,
 import { type Habit } from '../data/habit-types';
 import { DAY_NAMES } from '../data/habit-calendar';
 import HabitIconScreen from './habit-icon-screen';
+import HabitSceneScreen from './habit-scene-screen';
+import { DEFAULT_STREAK_SCENE, STREAK_SCENES } from '../data/streak-scenes';
 import RightDrawer from '../components/right-drawer';
 import { contrastInk } from '../data/habit-share';
 import AppIcon from '../components/app-icon';
@@ -61,6 +63,9 @@ export default function HabitFormScreen({ initialHabit, onClose, onSave, onRetry
   if (picker !== null) lastPicker.current = picker;
   const displayedPicker = picker ?? lastPicker.current;
   const [iconOpen, setIconOpen] = useState(false);
+  const [sceneOpen, setSceneOpen] = useState(false);
+  const scene = draft.streakScene ?? DEFAULT_STREAK_SCENE;
+  const editorOpen = iconOpen || sceneOpen;
   const saved = useRef(false);
   const [busy, setBusy] = useState(false), [saveFailed, setSaveFailed] = useState(false);
   const { fontScale } = useWindowDimensions();
@@ -101,7 +106,7 @@ export default function HabitFormScreen({ initialHabit, onClose, onSave, onRetry
   }
 
   return <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.screen}>
-    <View style={styles.screen} accessibilityElementsHidden={iconOpen} importantForAccessibility={iconOpen ? 'no-hide-descendants' : 'auto'}>
+    <View style={styles.screen} accessibilityElementsHidden={editorOpen} importantForAccessibility={editorOpen ? 'no-hide-descendants' : 'auto'}>
       <View style={styles.header}>
         <View style={styles.grabber} />
         <View style={styles.headerRow}>
@@ -186,6 +191,13 @@ export default function HabitFormScreen({ initialHabit, onClose, onSave, onRetry
           <Section title={t("CATEGORIES")}><Pressable accessibilityRole="button" accessibilityLabel={t("Categories, {value0}", { value0: draft.categories.map(category => t(category)).join(', ') || t('None') })} onPress={() => setPicker('categories')} style={styles.optionRow}>
             <Text style={styles.optionText}>{draft.categories.map(category => t(category)).join(', ') || t('None')}</Text><Chevron />
           </Pressable></Section>
+          <Section title={t('Streak scene')}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('Streak scene')} accessibilityValue={{ text: t(STREAK_SCENES[scene].name) }}
+              onPress={() => { Keyboard.dismiss(); setSceneOpen(true); }} style={styles.optionRow}>
+              <AppIcon name="scene" size={20} color={mode === 'dark' ? STREAK_SCENES[scene].color : STREAK_SCENES[scene].lightColor} />
+              <Text style={styles.optionText}>{t(STREAK_SCENES[scene].name)}</Text><Chevron />
+            </Pressable>
+          </Section>
           {draft.name.trim() !== '' && error && <Text accessibilityRole="alert" style={styles.error}>{t(error)}</Text>}
         </View>
       </ScrollView>
@@ -200,6 +212,9 @@ export default function HabitFormScreen({ initialHabit, onClose, onSave, onRetry
     </View>
     <RightDrawer inline visible={iconOpen} onRequestClose={closeIcon}>
       <HabitIconScreen icon={draft.icon} emoji={draft.emoji} onChange={(icon, emoji) => patch({ icon, emoji })} onBack={closeIcon} />
+    </RightDrawer>
+    <RightDrawer inline visible={sceneOpen} onRequestClose={() => setSceneOpen(false)}>
+      <HabitSceneScreen habit={initialHabit} scene={scene} onChange={streakScene => patch({ streakScene })} onBack={() => setSceneOpen(false)} />
     </RightDrawer>
     <Modal visible={picker !== null} transparent animationType="fade" onRequestClose={() => setPicker(null)}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.pickerBackdrop}>

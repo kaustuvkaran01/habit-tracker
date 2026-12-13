@@ -8,7 +8,8 @@ import { type Habit } from '../data/habit-types';
 import { addDays } from '../data/habit-calendar';
 import { collectionProgress, type RetainedCollection, type WallpaperEdition, type WallpaperMilestone, WALLPAPER_MILESTONES } from '../data/habit-rewards';
 import AppIcon from '../components/app-icon';
-import { ChampionBadgeArt, CollectionWallpaper, WALLPAPER_TITLES } from '../components/collection-art';
+import { ChampionBadgeArt } from '../components/badge-art';
+import { CollectionWallpaper, WALLPAPER_TITLES } from '../components/collection-art';
 import CollectionPreview, { type CollectionPreviewItem } from '../components/collection-preview';
 import { HabitIcon } from '../components/habit-ui';
 import { usePreferenceStyles, PrimaryButton, SheetHeader } from '../components/preference-ui';
@@ -46,8 +47,6 @@ export default function WallpapersScreen({ habits, retainedCollections, today, o
   const deleted = habit !== undefined && !('checkIns' in habit);
   const progress = habit ? collectionProgress(habit, today) : null;
   const cycleProgress = progress?.completedCycle ? 90 : Math.min(progress?.currentStreak ?? 0, 90);
-  const nextPatchCycle = (progress?.rewards.cycle ?? 1) + (progress?.completedCycle ? 1 : 0);
-  const upcomingCycles = Array.from({ length: 5 }, (_, index) => nextPatchCycle + index);
 
   function openWallpaper(days: WallpaperMilestone) {
     if (!progress?.collected.has(days)) {
@@ -59,8 +58,8 @@ export default function WallpapersScreen({ habits, retainedCollections, today, o
   }
 
   function startAgain() {
-    if (!habit || deleted || !progress?.completedCycle) return;
-    Alert.alert(t("Start cycle {value0}?", { value0: progress.rewards.cycle + 1 }), t("Your wallpapers, badges, check-ins and notes stay yours. The next cycle starts on {value0}, so today’s completion counts only once.", { value0: addDays(today, 1).toLocaleDateString(locale) }), [
+    if (!habit || deleted || !progress?.canStartNextCycle) return;
+    Alert.alert(t("Start cycle {value0}?", { value0: progress.cycle + 1 }), t("Your wallpapers, badges, check-ins and notes stay yours. The next cycle starts on {value0}, so today’s completion counts only once.", { value0: addDays(today, 1).toLocaleDateString(locale) }), [
       { text: t('Keep this cycle'), style: 'cancel' }, { text: t('Start next cycle'), onPress: () => onStartNextCycle(habit.id) },
     ]);
   }
@@ -83,19 +82,19 @@ export default function WallpapersScreen({ habits, retainedCollections, today, o
             })}
           </ScrollView>
           {deleted ? <Text style={styles.description}>{t("Wallpapers and badges earned before this habit was deleted.")}</Text> : <View style={styles.progressArea}>
-            <Text style={styles.eyebrow}>{t("Cycle {value0}", { value0: progress.rewards.cycle })} · {habit.name.toUpperCase()}</Text>
-            <CycleProgressRing key={`${habit.id}:${progress.rewards.cycle}`} completed={cycleProgress} />
-            <Text style={styles.progressLabel}>{progress.completedCycle ? t("{value0} patch earned. Cycle complete.", { value0: t(badgeDesignForCycle(progress.rewards.cycle).name) }) : progress.startsTomorrow ? t('A fresh cycle starts tomorrow.') : t('Calendar-day streak')}</Text>
-            <Text style={[styles.description, styles.progressDescription]}>{progress.completedCycle ? t('Keep your collection and begin another 90-day journey when you’re ready.')
+            <Text style={styles.eyebrow}>{t("Cycle {value0}", { value0: progress.cycle })} · {habit.name.toUpperCase()}</Text>
+            <CycleProgressRing key={`${habit.id}:${progress.cycle}`} completed={cycleProgress} />
+            <Text style={styles.progressLabel}>{progress.collectionComplete ? t('Patch collection complete') : progress.completedCycle ? t("{value0} patch earned. Cycle complete.", { value0: t(badgeDesignForCycle(progress.cycle).name) }) : progress.startsTomorrow ? t('A fresh cycle starts tomorrow.') : t('Calendar-day streak')}</Text>
+            <Text style={[styles.description, styles.progressDescription]}>{progress.collectionComplete ? t('You can keep tracking this habit.') : progress.completedCycle ? t('Keep your collection and begin another 90-day journey when you’re ready.')
               : progress.nextMilestone ? t("Next: {value0} at a {value1}-day streak. Earned rewards stay yours if a streak breaks.", { value0: t(WALLPAPER_TITLES[progress.nextMilestone]), value1: progress.nextMilestone }) : t('Keep showing up. Every day adds to your story.')}</Text>
             {!progress.completedCycle && <Text style={[styles.description, styles.progressDescription]}>{t('Rest days are added at the next completion. Missing a scheduled day breaks the streak.')}</Text>}
-            {!progress.completedCycle && <Text style={styles.nextPatch}>{t("At 90 days: {value0} · {value1}", { value0: t(badgeDesignForCycle(progress.rewards.cycle).name), value1: t(badgeDesignForCycle(progress.rewards.cycle).virtue) })}</Text>}
-            {progress.completedCycle && <PrimaryButton onPress={startAgain}>{t("Start cycle {value0}", { value0: progress.rewards.cycle + 1 })}</PrimaryButton>}
+            {!progress.completedCycle && <Text style={styles.nextPatch}>{t("At 90 days: {value0} · {value1}", { value0: t(badgeDesignForCycle(progress.cycle).name), value1: t(badgeDesignForCycle(progress.cycle).virtue) })}</Text>}
+            {progress.canStartNextCycle && <PrimaryButton onPress={startAgain}>{t("Start cycle {value0}", { value0: progress.cycle + 1 })}</PrimaryButton>}
           </View>}
           {tab === 'wallpapers' && !canUse('wallpaper-export', access) && <Text style={styles.description}>{t('Milestones and celebrations are free. Export earned wallpapers with Pro. Badges stay free to share.')}</Text>}
           <View accessibilityRole="tablist" accessibilityLabel={t("Collection type")} style={styles.tabs}>
             {(['wallpapers', 'badges'] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: tab === item }} onPress={() => setTab(item)} style={[styles.tab, tab === item && styles.selectedTab]}>
-              <Text style={[styles.tabText, tab === item && styles.selectedTabText]}>{item === 'wallpapers' ? t("Wallpapers · {value0}/7", { value0: progress.collected.size }) : t("Badges · {value0}", { value0: progress.rewards.badges.length })}</Text>
+              <Text style={[styles.tabText, tab === item && styles.selectedTabText]}>{item === 'wallpapers' ? t("Wallpapers · {value0}/{value1}", { value0: progress.collected.size, value1: WALLPAPER_MILESTONES.length }) : t("Badges · {value0}", { value0: progress.badges.length })}</Text>
             </Pressable>)}
           </View>
           {tab === 'wallpapers' ? <View style={styles.gallery}>{WALLPAPER_MILESTONES.map((days) => {
@@ -109,21 +108,21 @@ export default function WallpapersScreen({ habits, retainedCollections, today, o
               </View></View>
             </Pressable>;
           })}</View> : <View style={styles.badgeSections}>
-            {progress.rewards.badges.length > 0 && <><Text style={styles.sectionLabel}>{t("YOUR PERMANENT PATCHES")}</Text><View style={styles.badgeGallery}>{progress.rewards.badges.map((badge) => {
+            {progress.badges.length > 0 && <><Text style={styles.sectionLabel}>{t("YOUR PERMANENT PATCHES")}</Text><View style={styles.badgeGallery}>{progress.badges.map((badge) => {
               const design = badgeDesignForCycle(badge.cycle);
               return <Pressable key={badge.id} accessibilityRole="button" accessibilityLabel={t("Share {value0} permanent 90-day patch, cycle {value1}", { value0: t(design.name), value1: badge.cycle })} onPress={() => { setPreview({ kind: 'badge', badge }); setPreviewOpen(true); }} style={[styles.badgeTile, { width: badgeWidth }]}>
-                <ChampionBadgeArt cycle={badge.cycle} size={badgeWidth - 16} /><Text style={styles.tileTitle}>{t(design.name)} · {t(design.virtue)}</Text><Text style={styles.tileHint}>{t("Cycle {value0} · 90 days", { value0: badge.cycle })}</Text>
+                <ChampionBadgeArt cycle={badge.cycle} size={badgeWidth - 16} /><Text style={styles.tileTitle}>{t(design.name)} · {t(design.virtue)}</Text><Text style={styles.tileHint}>{t('Cycle {value0}', { value0: badge.cycle }) + ' · ' + t('{count} days', { count: design.days })}</Text>
                 <View style={styles.shareHint}><AppIcon name="share" size={13} color={colors.accentText} /><Text style={styles.shareLabel}>{t("Share patch")}</Text></View>
               </Pressable>;
             })}</View></>}
-            {deleted ? progress.rewards.badges.length === 0 && <Text style={styles.description}>{t("No badges earned for this habit.")}</Text> : <>
+            {deleted ? progress.badges.length === 0 && <Text style={styles.description}>{t("No badges earned for this habit.")}</Text> : progress.upcomingCycles.length > 0 && <>
             <Text style={styles.sectionLabel}>{t("YOUR NEXT CHAPTERS")}</Text><Text style={styles.description}>{t("One animal patch for every completed 90-day cycle. Collect the set and keep building your collection.")}</Text>
-            <View style={styles.badgeGallery}>{upcomingCycles.map((cycle) => {
+            <View style={styles.badgeGallery}>{progress.upcomingCycles.map((cycle) => {
               const design = badgeDesignForCycle(cycle);
               return <Pressable key={cycle} accessibilityRole="button" accessibilityLabel={t("{value0}, {value1}, locked cycle {value2} patch", { value0: t(design.name), value1: t(design.virtue), value2: cycle })}
-                onPress={() => Alert.alert(`${t(design.name)} · ${t(design.virtue)}`, t("Earn this patch with a 90-day calendar streak in cycle {value0}. Earned patches stay yours.", { value0: cycle }))} style={[styles.badgeTile, { width: badgeWidth }]}>
-                <View style={styles.waitingBadge}><ChampionBadgeArt cycle={cycle} size={badgeWidth - 16} /></View><Text style={styles.tileTitle}>{t(design.name)} · {t(design.virtue)}</Text>
-                <View style={styles.shareHint}><AppIcon name="lock" size={12} color={colors.muted} /><Text style={styles.tileHint}>{t("Cycle {value0} · 90 days", { value0: cycle })}</Text></View>
+                onPress={() => { setPreview({ kind: 'locked-badge', cycle }); setPreviewOpen(true); }} style={[styles.badgeTile, { width: badgeWidth }]}>
+                <ChampionBadgeArt cycle={cycle} size={badgeWidth - 16} earned={false} /><Text style={styles.tileTitle}>{t(design.name)} · {t(design.virtue)}</Text>
+                <View style={styles.shareHint}><AppIcon name="lock" size={12} color={colors.muted} /><Text style={styles.tileHint}>{t('Cycle {value0}', { value0: cycle }) + ' · ' + t('{count} days', { count: design.days })}</Text></View>
               </Pressable>;
             })}</View></>}
           </View>}
@@ -145,5 +144,5 @@ const useStyles = createThemedStyles((colors) => StyleSheet.create({
   tileMeta: { padding: 8, gap: 5, minHeight: 65, justifyContent: 'center' }, wallpaperTitle: { color: colors.text, fontSize: 11, lineHeight: 15, fontWeight: '600', textAlign: 'center' }, tileTitle: { color: colors.text, fontSize: 13, fontWeight: '600', textAlign: 'center' }, tileStatus: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }, tileHint: { color: colors.muted, fontSize: 10, textAlign: 'center', flexShrink: 1 },
   badgeSections: { gap: layout.group }, badgeGallery: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }, sectionLabel: { color: colors.subtle, fontSize: typeSize.caption, fontWeight: '600', letterSpacing: 1.3 },
   badgeTile: { backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.border, borderRadius: radius.card, alignItems: 'center', paddingVertical: space.sm, gap: space.xs }, shareHint: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 7 }, shareLabel: { color: colors.accentText, fontSize: 11 },
-  empty: { alignItems: 'center', gap: space.md, paddingVertical: layout.section, paddingHorizontal: layout.inset }, waitingBadge: { opacity: 0.45 }, heading: { color: colors.text, fontSize: 19, fontWeight: '600', textAlign: 'center' }, description: { color: colors.muted, fontSize: 13, lineHeight: 20 }, localNote: { color: colors.subtle, fontSize: 11, lineHeight: 18, textAlign: 'center' },
+  empty: { alignItems: 'center', gap: space.md, paddingVertical: layout.section, paddingHorizontal: layout.inset }, heading: { color: colors.text, fontSize: 19, fontWeight: '600', textAlign: 'center' }, description: { color: colors.muted, fontSize: 13, lineHeight: 20 }, localNote: { color: colors.subtle, fontSize: 11, lineHeight: 18, textAlign: 'center' },
 }));

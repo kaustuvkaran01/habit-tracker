@@ -1,5 +1,6 @@
 import { type HabitSymbolName } from './habit-icons';
 import { type HabitRewards } from './habit-rewards';
+import { type StreakScene } from './streak-scenes';
 
 export type HabitIconName = HabitSymbolName | 'emoji';
 export type HabitConfiguration = {
@@ -28,6 +29,8 @@ export type Habit = {
   remindersPaused?: boolean;
   categories?: string[];
   createdOn?: string;
+  // An explicit backdated count can start tracking before the habit was added.
+  trackingStartedOn?: string;
   demo?: boolean;
   archived?: boolean;
   archivedOn?: string;
@@ -39,4 +42,5 @@ export type Habit = {
   configurationHistory?: { effectiveOn: string | null; configuration: HabitConfiguration }[];
   notes: Record<string, string>;
   rewards?: HabitRewards;
+  streakScene?: StreakScene;
 };

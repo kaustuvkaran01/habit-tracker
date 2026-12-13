@@ -143,6 +143,12 @@ Boar|Senglar|Wildschwein|Jabalí|Sanglier|Cinghiale|Vadkan|Everzwijn|Javali|Java
 Bison|Bisó|Bison|Bisonte|Bison|Bisonte|Bölény|Bizon|Bisão|Bisonte|Bizon|Зубр
 Badger|Toixó|Dachs|Tejón|Blaireau|Tasso|Borz|Das|Texugo|Texugo|Porsuk|Барсук
 Wolf|Llop|Wolf|Lobo|Loup|Lupo|Farkas|Wolf|Lobo|Lobo|Kurt|Воўк
+Eagle|Àguila|Adler|Águila|Aigle|Aquila|Sas|Adelaar|Águia|Águia|Kartal|Арол
+Ram|Marrà|Widder|Carnero|Bélier|Ariete|Kos|Ram|Carneiro|Carneiro|Koç|Баран
+Owl|Mussol|Eule|Búho|Hibou|Gufo|Bagoly|Uil|Coruja|Coruja|Baykuş|Сава
+Panther|Pantera|Panther|Pantera|Panthère|Pantera|Párduc|Panter|Pantera|Pantera|Panter|Пантэра
+Lion|Lleó|Löwe|León|Lion|Leone|Oroszlán|Leeuw|Leão|Leão|Aslan|Леў
+Courage|Coratge|Mut|Valentía|Courage|Coraggio|Bátorság|Moed|Coragem|Coragem|Cesaret|Адвага
 Resolve|Determinació|Entschlossenheit|Determinación|Détermination|Determinazione|Elszántság|Vastberadenheid|Determinação|Determinação|Kararlılık|Рашучасць
 Drive|Empenta|Antrieb|Impulso|Élan|Slancio|Lendület|Gedrevenheid|Ímpeto|Ímpeto|Azim|Імпэт
 Endurance|Resistència|Ausdauer|Resistencia|Endurance|Resistenza|Állóképesség|Uithoudingsvermogen|Resistência|Resistência|Dayanıklılık|Вытрываласць

@@ -16,6 +16,7 @@ type SwipeableMonthCalendarProps = {
 
 export default function SwipeableMonthCalendar({ habit, month, today, onChangeMonth, onToggle, onNote }: SwipeableMonthCalendarProps) {
   const pager = useRef<ComponentRef<typeof ScrollView>>(null);
+  const settled = useRef(false);
   const [width, setWidth] = useState(0);
   const monthKey = month.getTime();
 
@@ -26,16 +27,30 @@ export default function SwipeableMonthCalendar({ habit, month, today, onChangeMo
   }, [monthKey, width]);
 
   function finishSwipe(event: NativeSyntheticEvent<NativeScrollEvent>) {
-    if (width <= 0) return;
+    if (width <= 0 || settled.current) return;
     const page = Math.max(0, Math.min(2, Math.round(event.nativeEvent.contentOffset.x / width)));
-    if (page !== 1) { feedback('selection'); onChangeMonth(shiftMonth(month, page - 1)); }
+    if (page === 1) return;
+    settled.current = true;
+    feedback('selection');
+    onChangeMonth(shiftMonth(month, page - 1));
+  }
+
+  function finishDrag(event: NativeSyntheticEvent<NativeScrollEvent>) {
+    if (width <= 0) return;
+    const { contentOffset, targetContentOffset, velocity } = event.nativeEvent;
+    // A slow drag can land on a page without producing a momentum-end event.
+    // Promote the neighbour to the interactive centre only once it has landed.
+    const atPage = Math.abs(contentOffset.x - Math.round(contentOffset.x / width) * width) < 1;
+    const staysHere = !targetContentOffset || Math.abs(targetContentOffset.x - contentOffset.x) < 1;
+    if (atPage && staysHere && Math.abs(velocity?.x ?? 0) < 0.01) finishSwipe(event);
   }
 
   return <View style={styles.viewport} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
     {width > 0 ? <ScrollView ref={pager} horizontal pagingEnabled directionalLockEnabled nestedScrollEnabled
       bounces={false} scrollsToTop={false} canCancelContentTouches
       automaticallyAdjustContentInsets={false} showsHorizontalScrollIndicator={false}
-      contentOffset={{ x: width, y: 0 }} onMomentumScrollEnd={finishSwipe} style={styles.pager}>
+      contentOffset={{ x: width, y: 0 }} onScrollBeginDrag={() => { settled.current = false; }}
+      onScrollEndDrag={finishDrag} onMomentumScrollEnd={finishSwipe} style={styles.pager}>
       {[-1, 0, 1].map((offset) => <View key={offset} style={{ width }} collapsable={false}
         pointerEvents={offset === 0 ? 'auto' : 'none'}
         accessibilityElementsHidden={offset !== 0} importantForAccessibility={offset === 0 ? 'auto' : 'no-hide-descendants'}>

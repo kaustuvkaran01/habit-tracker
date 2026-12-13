@@ -7,12 +7,12 @@ import { useRef, useState } from 'react';
 import { type LayoutRectangle, StyleSheet, Text, View } from 'react-native';
 import Pressable from './haptic-pressable';
 import { type Habit } from '../data/habit-types';
-import { addDays, calendarDays, canCheckIn, dateKey, isScheduled, monthLabel, startOfWeek, streakDays } from '../data/habit-calendar';
+import { addDays, calendarDays, canCheckIn, canEditEntry, dateKey, isScheduled, monthLabel, startOfWeek, streakDays } from '../data/habit-calendar';
 import DraggableHabit from './draggable-habit';
 import { useAppPreferences } from './app-preferences';
 import { collectionProgress } from '../data/habit-rewards';
 import AppIcon from './app-icon';
-import { contrastInk } from '../data/habit-share';
+import { contrastInk, mixHexColors } from '../data/habit-share';
 import { Checkmark, Chevron, HabitIcon, RoundButton } from './habit-ui';
 import { createThemedStyles, useTheme } from './theme';
 
@@ -59,6 +59,7 @@ export function MonthCalendar({ habit, month, today, compact = false, onToggle, 
   const { preferences: p } = useAppPreferences();
   const names = p.weekStartsOn === 0 ? [weekdayNames(locale)[6], ...weekdayNames(locale).slice(0, 6)] : weekdayNames(locale);
   const days = calendarDays(month, p.weekStartsOn);
+  const todayKey = dateKey(today);
   const completed = new Set(habit.checkIns);
   return <View style={[styles.calendar, compact && styles.compactCalendar]}>
     {!compact && <View style={styles.calendarRow}>{names.map((day) => <Text key={day} style={styles.dayName}>{day}</Text>)}</View>}
@@ -66,22 +67,23 @@ export function MonthCalendar({ habit, month, today, compact = false, onToggle, 
       {days.slice(week * 7, week * 7 + 7).map((day) => {
         const key = dateKey(day);
         const inMonth = day.getMonth() === month.getMonth();
-        const progress = dayProgress(habit, key, dateKey(today));
+        const progress = dayProgress(habit, key, todayKey);
         const complete = completed.has(key) && (!compact || inMonth);
-        const future = key > dateKey(today);
-        const allowed = canCheckIn(habit, key, today);
+        const allowed = compact ? canCheckIn(habit, key, today) : canEditEntry(habit, key, today);
+        const editPastAmount = key < todayKey && progress.configuration.tracking.kind !== 'yes-no';
+        const status = allowed && progress.status === 'unscheduled' ? 'unlogged' : progress.status;
         const cellStyle = [styles.calendarCell, compact && styles.compactCell,
           complete && { backgroundColor: compact ? habit.color : `${habit.color}24` },
           !complete && compact && { backgroundColor: `${habit.color}${inMonth ? mode === 'dark' ? '10' : '28' : '06'}` },
           progress.status === 'partial' && { backgroundColor: `${habit.color}55`, borderColor: habit.color, borderStyle: 'dashed' as const },
           progress.status === 'failed' && { borderColor: habit.color },
-          !compact && p.highlightToday && key === dateKey(today) && { borderColor: habit.color },
-          (future || !isScheduled(habit, day)) && styles.future];
+          !compact && p.highlightToday && key === todayKey && { borderColor: habit.color },
+          !allowed && styles.future];
         if (compact) return <View key={key} style={cellStyle} />;
         return <Pressable key={key} haptic={false} disabled={!allowed} accessibilityRole={progress.configuration.tracking.kind === 'yes-no' ? 'checkbox' : 'button'}
-          accessibilityLabel={`${day.toLocaleDateString(locale, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}${p.notes && habit.notes[key] ? t(', has a note') : ''}, ${t(progress.status)}${progress.amount === undefined ? '' : ', ' + progress.amount}`}
-          accessibilityState={progress.configuration.tracking.kind === 'yes-no' ? { checked: complete, disabled: !allowed } : { disabled: !allowed }} accessibilityHint={t('Tap to log progress. Hold to edit entry.')}
-          onPress={() => onToggle?.(key)} onLongPress={() => onNote?.(key)} delayLongPress={450}
+          accessibilityLabel={`${day.toLocaleDateString(locale, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}${p.notes && habit.notes[key] ? t(', has a note') : ''}, ${t(status)}${progress.amount === undefined ? '' : ', ' + progress.amount}`}
+          accessibilityState={progress.configuration.tracking.kind === 'yes-no' ? { checked: complete, disabled: !allowed } : { disabled: !allowed }} accessibilityHint={t(editPastAmount && onNote ? 'Enter total' : 'Tap to log progress. Hold to edit entry.')}
+          onPress={() => (editPastAmount ? onNote ?? onToggle : onToggle)?.(key)} onLongPress={() => onNote?.(key)} delayLongPress={450}
           accessibilityActions={allowed && onNote ? [{ name: 'longpress', label: t('Edit entry') }] : undefined}
           onAccessibilityAction={event => { if (allowed && event.nativeEvent.actionName === 'longpress') onNote?.(key); }}
           style={({ pressed }) => [...cellStyle, pressed && styles.pressed]}>
@@ -133,12 +135,12 @@ type HomeViewProps = {
   onReorder?: (id: string, target: string) => void; habits: Habit[]; today: Date; onOpen: (id: string) => void; onToggle: (id: string, key: string) => void;
 };
 
-function HabitMeta({ habit, today, view }: { habit: Habit; today: Date; view: 'card' | 'list' | 'month' }) {
+function HabitMeta({ habit, today }: { habit: Habit; today: Date }) {
   const { t } = useTranslation();
   const styles = useStyles();
   const { colors } = useTheme();
   const { preferences: p } = useAppPreferences();
-  const showStreak = view === 'card' ? p.cardStreak : view === 'list' ? p.listStreak : p.monthStreak;
+  const showStreak = p.cardStreak;
   if (!showStreak && !p.showStreakGoal && !(p.showCategories && habit.categories?.length)) return null;
   const progress = collectionProgress(habit, today);
   return <View style={styles.meta}>
@@ -154,11 +156,18 @@ export function HabitCards({ habits, today, onOpen, onToggle, onReorder }: HomeV
   const { colors } = useTheme();
   const { preferences: p } = useAppPreferences();
   const positions = useRef<Record<string, LayoutRectangle>>({});
+  const day = dateKey(today);
   return <View style={styles.habitCards}>{habits.map((habit) => {
-    const complete = habit.checkIns.includes(dateKey(today));
-    const allowed = canCheckIn(habit, dateKey(today), today);
-    const progress = dayProgress(habit, dateKey(today), dateKey(today));
-    const numeric = progress.configuration.tracking.kind !== 'yes-no';
+    const allowed = canCheckIn(habit, day, today);
+    const progress = dayProgress(habit, day, day);
+    const { habitType, tracking } = progress.configuration;
+    const numeric = tracking.kind !== 'yes-no';
+    const countGoal = habitType === 'build' && tracking.kind === 'count';
+    const complete = countGoal ? progress.complete : habit.checkIns.includes(day);
+    const showsPlus = countGoal && !complete;
+    const target = tracking.target ?? 1;
+    const countOpacity = Math.min(1, (progress.amount ?? 0) / Math.max(1, target));
+    const actionInk = complete ? contrastInk(habit.color) : colors.muted;
     return <DraggableHabit key={habit.id} id={habit.id} enabled={p.dragToReorder} positions={positions} onDrop={onReorder} style={[styles.habitCard, { backgroundColor: `${habit.color}07` }]}>
       <View style={styles.habitHeading}>
         <Pressable accessibilityRole="button" accessibilityLabel={t("Open {value0}", { value0: habit.name })} onPress={() => onOpen(habit.id)} style={styles.habitTitleButton}>
@@ -169,84 +178,23 @@ export function HabitCards({ habits, today, onOpen, onToggle, onReorder }: HomeV
           </View>
         </Pressable>
         <Pressable haptic={false} disabled={!allowed} accessibilityRole={numeric ? "button" : "checkbox"} accessibilityLabel={numeric ? `${habit.name}, ${t(progress.status)}, ${progress.amount ?? '—'} / ${progress.configuration.tracking.target ?? 1} ${progress.configuration.tracking.unit ?? ''}` : t("Complete {value0} today", { value0: habit.name })} accessibilityState={{ checked: complete, disabled: !allowed }}
-          onPress={() => onToggle(habit.id, dateKey(today))} style={[styles.completeButton, complete && { backgroundColor: habit.color, borderColor: habit.color }, !allowed && styles.future]}>
-          {numeric ? <Text numberOfLines={2} style={[styles.amountText, { color: complete ? contrastInk(habit.color) : colors.text }]}>{progress.complete && progress.amount === undefined ? '✓' : `${progress.amount ?? '—'}/${progress.configuration.tracking.target ?? 1}`}</Text> : <Checkmark color={complete ? contrastInk(habit.color) : colors.muted} />}
+          onPress={() => onToggle(habit.id, day)} style={[styles.completeButton, showsPlus && styles.countButton,
+            complete && { backgroundColor: habit.color, borderColor: habit.color }, !allowed && styles.future]}>
+          {showsPlus ? <>
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: habit.color, opacity: countOpacity }]} />
+            <AppIcon name="plus" size={22} color={contrastInk(mixHexColors(colors.control, habit.color, countOpacity))} />
+          </> : countGoal || !numeric ? <Checkmark color={actionInk} /> :
+            <Text numberOfLines={2} style={[styles.amountText, { color: complete ? actionInk : colors.text }]}>
+              {progress.complete && progress.amount === undefined ? '✓' : `${progress.amount ?? '—'}/${target}`}
+            </Text>}
         </Pressable>
       </View>
       <Pressable accessibilityRole="button" accessibilityLabel={t("Open {value0} history", { value0: habit.name })} onPress={() => onOpen(habit.id)}>
         <ActivityGrid habit={habit} today={today} showMonths={p.showMonthLabels} showDays={p.showDayLabels} />
       </Pressable>
-      <HabitMeta habit={habit} today={today} view="card" />
+      <HabitMeta habit={habit} today={today} />
     </DraggableHabit>;
   })}</View>;
-}
-
-export function FiveDayChecklist({ habits, today, onOpen, onToggle, onReorder }: HomeViewProps) {
-  const { t, locale } = useTranslation();
-  const styles = useStyles();
-  const { mode } = useTheme();
-  const { preferences: p } = useAppPreferences();
-  const days = Array.from({ length: p.compactDays }, (_, index) => addDays(today, index - p.compactDays + 1));
-  const positions = useRef<Record<string, LayoutRectangle>>({});
-  const [daysWidth, setDaysWidth] = useState(0);
-  const squareSize = daysWidth ? Math.max(14, Math.min(28, daysWidth / p.compactDays - 6)) : 20;
-  const format = (date: Date) => date.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
-  return <View style={styles.section}>
-    <View style={styles.rangeHeading}><View style={styles.rangePill}><Text style={styles.selectorText}>{p.compactDays === 1 ? t('Today') : t("Last {count} days", { count: p.compactDays })}</Text></View>
-      <Text style={styles.rangeText}>{format(days[0])} – {format(today)}</Text></View>
-    <View style={styles.checklist}>
-      <View style={styles.tableRow}><View style={styles.nameColumn}><Text style={styles.habitCount}>{t("{count} habits", { count: habits.length })}</Text></View>
-        <View style={styles.checklistDays} onLayout={(event) => setDaysWidth(event.nativeEvent.layout.width)}>{days.map((date) => <View key={dateKey(date)} style={styles.checklistDay}>
-          <Text style={[styles.checklistDayName, p.highlightToday && dateKey(date) === dateKey(today) && styles.todayText]}>{date.toLocaleDateString(locale, { weekday: 'short' })}</Text>
-          <Text style={[styles.checklistDate, p.highlightToday && dateKey(date) === dateKey(today) && styles.todayText]}>{date.getDate()}</Text>
-        </View>)}</View>
-      </View>
-      {habits.map((habit) => <DraggableHabit key={habit.id} id={habit.id} enabled={p.dragToReorder} positions={positions} onDrop={onReorder} style={[styles.tableRow, styles.checklistHabitRow]}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("Open {value0}", { value0: habit.name })} onPress={() => onOpen(habit.id)} style={styles.nameColumn}>
-          <HabitIcon habit={habit} size={34} />
-          <View style={styles.checklistHabitCopy}>
-            {p.compactNames && <Text numberOfLines={2} style={styles.checklistHabitName}>{habit.name}</Text>}
-            <HabitMeta habit={habit} today={today} view="list" />
-          </View>
-        </Pressable>
-        <View style={styles.checklistDays}>{days.map((date) => {
-          const key = dateKey(date);
-          const checked = habit.checkIns.includes(key);
-          const allowed = canCheckIn(habit, key, today);
-          const progress = dayProgress(habit, key, dateKey(today));
-          const numeric = progress.configuration.tracking.kind !== 'yes-no';
-          return <Pressable key={key} haptic={false} accessibilityRole={numeric ? "button" : "checkbox"} accessibilityLabel={`${habit.name}, ${date.toLocaleDateString(locale)}, ${t(progress.status)}${progress.amount === undefined ? '' : ', ' + progress.amount + ' ' + (progress.configuration.tracking.unit ?? '')}`}
-            disabled={!allowed} accessibilityState={{ checked, disabled: !allowed }} onPress={() => onToggle(habit.id, key)} style={[styles.checklistTouchTarget, !allowed && styles.future]}>
-            <View style={[styles.checklistSquare, { width: squareSize, height: squareSize, borderRadius: squareSize * 0.28, backgroundColor: checked ? habit.color : `${habit.color}${progress.status === 'partial' ? '66' : mode === 'dark' ? '15' : '30'}` }, progress.status === 'partial' && { borderWidth: 1, borderStyle: 'dashed' as const, borderColor: habit.color }]}>
-              {numeric && progress.amount !== undefined && <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.squareAmount, { color: checked ? contrastInk(habit.color) : styles.todayText.color }]}>{progress.amount}</Text>}
-              {progress.status === 'failed' && <Text style={styles.squareAmount}>×</Text>}
-            </View>
-          </Pressable>;
-        })}</View>
-      </DraggableHabit>)}
-    </View>
-  </View>;
-}
-
-export function MonthlyHabits({ habits, today, month, onMonthChange, onOpen, onReorder }: HomeViewProps & { month: Date; onMonthChange: (date: Date) => void }) {
-  const { t, locale } = useTranslation();
-  const styles = useStyles();
-  const { preferences: p } = useAppPreferences();
-  const positions = useRef<Record<string, LayoutRectangle>>({});
-  return <View style={styles.section}>
-    <View style={styles.rangeHeading}><MonthSelector month={month} onChange={onMonthChange} /></View>
-    <View style={styles.monthlyCards}>{habits.map((habit) =>
-      <DraggableHabit key={habit.id} id={habit.id} enabled={p.dragToReorder} positions={positions} onDrop={onReorder} style={styles.monthlyCard}><Pressable accessibilityRole="button" accessibilityLabel={t("Open {value0}, {value1}", { value0: habit.name, value1: monthLabel(month, false, locale) })}
-        onPress={() => onOpen(habit.id)} style={({ pressed }) => [styles.monthlyBody, pressed && styles.pressed]}>
-        <View style={styles.monthlyCardHeading}>
-          <HabitIcon habit={habit} size={28} />
-          <View style={styles.habitHeadingCopy}>
-            <Text numberOfLines={2} style={styles.monthlyName}>{habit.name}</Text>
-          </View>
-        </View>
-        <MonthCalendar habit={habit} month={month} today={today} compact /><HabitMeta habit={habit} today={today} view="month" />
-      </Pressable></DraggableHabit>)}</View>
-  </View>;
 }
 
 const useStyles = createThemedStyles((colors) => StyleSheet.create({
@@ -260,7 +208,7 @@ const useStyles = createThemedStyles((colors) => StyleSheet.create({
   calendarCell: { flex: 1, aspectRatio: 0.9, borderRadius: 14, borderWidth: 1.5, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
   compactCell: { aspectRatio: 1, borderWidth: 0, borderRadius: 3 },
   dateNumber: { color: colors.muted, fontSize: 14, fontVariant: ['tabular-nums'] }, outsideMonth: { color: colors.subtle },
-  dateAmount: { fontSize: 9, color: colors.text }, amountText: { fontSize: 11, textAlign: 'center', paddingHorizontal: 3 }, squareAmount: { fontSize: 10, color: colors.text },
+  dateAmount: { fontSize: 9, color: colors.text }, amountText: { fontSize: 11, textAlign: 'center', paddingHorizontal: 3 },
   dayDot: { position: 'absolute', bottom: 4, width: 4, height: 4, borderRadius: 2 },
   monthSelector: { flexDirection: 'row', alignItems: 'center', gap: space.xs, borderWidth: 1, borderColor: colors.border, borderRadius: radius.pill, paddingHorizontal: space.sm, minHeight: control.touch },
   selectorText: { color: colors.text, fontSize: 14 },
@@ -274,23 +222,6 @@ const useStyles = createThemedStyles((colors) => StyleSheet.create({
   habitHeadingCopy: { flex: 1, minWidth: 0, gap: space.xxs },
   habitTitle: { color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: '600' },
   habitDescription: { color: colors.muted, fontSize: 13, lineHeight: 19 },
+  countButton: { overflow: 'hidden' },
   completeButton: { width: control.regular, height: control.regular, borderRadius: radius.control, borderWidth: 1, borderColor: colors.controlBorder, backgroundColor: colors.control, alignItems: 'center', justifyContent: 'center' },
-  section: { gap: space.sm }, rangeHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, flexWrap: 'wrap' },
-  rangePill: { borderRadius: radius.pill, paddingHorizontal: space.sm, minHeight: control.touch, justifyContent: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.panel },
-  rangeText: { color: colors.muted, fontSize: 10, letterSpacing: 1.5, textTransform: 'uppercase', flexShrink: 1, textAlign: 'right' },
-  checklist: { borderRadius: radius.card, borderCurve: 'continuous', borderWidth: 1, borderColor: colors.border, overflow: 'hidden', backgroundColor: colors.panel },
-  tableRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.sm, minHeight: control.row },
-  nameColumn: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 8, minHeight: control.regular },
-  habitCount: { flexShrink: 1, color: colors.muted, fontSize: 10, letterSpacing: 2 }, checklistDays: { flex: 1.2, maxWidth: 300, flexDirection: 'row', alignItems: 'center' },
-  checklistDay: { flex: 1, alignItems: 'center', gap: 3 }, checklistDayName: { color: colors.muted, fontSize: 10 }, checklistDate: { color: colors.muted, fontSize: 13 }, todayText: { color: colors.text, fontWeight: '600' },
-  checklistHabitRow: { borderTopWidth: 1, borderTopColor: colors.border },
-  checklistHabitCopy: { flex: 1, minWidth: 0, gap: 2, paddingVertical: 8 },
-  checklistHabitName: { color: colors.text, fontSize: 14, lineHeight: 20 },
-  checklistTouchTarget: { flex: 1, minHeight: control.row, alignItems: 'center', justifyContent: 'center', paddingVertical: 10 },
-  // Explicit equal dimensions avoid percentage/aspect-ratio sizing before width constraints.
-  checklistSquare: { width: 28, height: 28, flexShrink: 0, borderRadius: 8, borderCurve: 'continuous', alignItems: 'center', justifyContent: 'center' },
-  monthlyCards: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 10 },
-  monthlyCard: { width: '31.5%', minWidth: 112, padding: 9, gap: 8, backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.border, borderRadius: 16, borderCurve: 'continuous' },
-  monthlyBody: { gap: 8 },
-  monthlyCardHeading: { flexDirection: 'row', alignItems: 'center', gap: 6 }, monthlyName: { color: colors.text, fontSize: 13, lineHeight: 18 },
 }));

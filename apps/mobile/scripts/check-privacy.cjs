@@ -73,7 +73,8 @@ async function check() {
     }
     inspect(ast);
   }
-  assert.ok(modalSurfaces >= 11);
+  // The achievement overlay now inherits the active screen's privacy surface.
+  assert.ok(modalSurfaces >= 10);
   assert.equal(SUPPORT_EMAIL, 'kaustuvkaran@gmail.com');
   const mail = new URL(supportMailto('Help & support? #1'));
   assert.equal(mail.protocol, 'mailto:'); assert.equal(mail.pathname, SUPPORT_EMAIL);

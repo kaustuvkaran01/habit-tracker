@@ -1,3 +1,4 @@
+import { type StreakScene } from './streak-scenes';
 import { type Habit, type HabitIconName } from './habit-types';
 import { dateKey } from './habit-calendar';
 import { currentConfiguration, initializeEntries } from './habit-entries';
@@ -19,6 +20,7 @@ export type HabitDraft = {
   reminderTime: string | null; categories: string[];
   extraReminderTimes?: string[]; reminderDiscreet?: boolean;
   remindersPaused?: boolean;
+  streakScene?: StreakScene;
 };
 
 export function draftReminderTimes(draft: HabitDraft) {
@@ -35,6 +37,7 @@ export function emptyDraft(): HabitDraft {
 export function draftFromHabit(habit: Habit): HabitDraft {
   return {
     name: habit.name, description: habit.description, icon: habit.icon, emoji: habit.emoji ?? '', color: habit.color,
+    streakScene: habit.streakScene,
     habitType: habit.habitType ?? 'build',
     repeatDays: [...(habit.repeatDays ?? [0, 1, 2, 3, 4, 5, 6])].sort((a, b) => a - b),
     trackingKind: habit.tracking?.kind ?? 'yes-no', target: String(habit.tracking?.target ?? 1),
@@ -80,6 +83,7 @@ function settingsFromDraft(draft: HabitDraft) {
   if (error) throw new Error(error);
   return {
     name: draft.name.trim(), description: draft.description.trim(), color: draft.color, icon: draft.icon,
+    ...(draft.streakScene === undefined ? {} : { streakScene: draft.streakScene }),
     emoji: draft.icon === 'emoji' ? normalizedHabitEmoji(draft.emoji)! : undefined,
     habitType: draft.habitType, repeatDays: [...draft.repeatDays].sort((a, b) => a - b),
     tracking: { kind: draft.trackingKind, ...(draft.trackingKind !== 'yes-no' ? { target: Number(draft.target.replace(',', '.')), onTap: draft.onTap ?? 'add-one' } : {}),
